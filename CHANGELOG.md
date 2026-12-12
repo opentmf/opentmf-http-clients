@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 This project is the successor to [opentmf-web-clients](https://github.com/opentmf/opentmf-web-clients) (v1x).
 For migration guidance from the predecessor, see the [Migration from opentmf-web-clients](README.md#migration-from-v1x) section in the README.
 
+## [3.0.1] - 2026-12-12
+
+### Added
+- README and Javadoc: a `{clientId}RestClient` holds a request body whole in memory before it
+  sends it, because Spring passes the body through the client's interceptors as one byte array; a
+  large upload goes through a `client-type: netty` client's `{clientId}WebClient` with a streamed
+  body, which it sends as the body is produced. The Javadoc of the reactive clients' registration
+  also says to derive a client from `{clientId}WebClient` once, not per call, as the README has
+  since 3.0.0.
+
 ## [3.0.0] - 2026-11-24
 
 2.6.0 was never released: its snapshots led to this release, which replaces it. Every entry below

@@ -70,6 +70,10 @@ public class RestClientRegistrar {
   /**
    * Registers the client's {@code <id>RestClient} and {@code <id>TokenService} beans, both over
    * one {@link SyncClientPipeline}, so over one connection pool.
+   *
+   * <p>The {@code RestClient} holds a request body whole in memory before it sends it: Spring
+   * passes a body through the client's interceptors as one byte array. A large upload goes through
+   * a {@code client-type: netty} client's {@code WebClient} with a streamed body.</p>
    */
   public void registerBeans(String clientId, ClientType clientType, ClientProperties properties) {
     BearerAuthRequirements.requireTokenUrl(clientId, properties);

@@ -76,6 +76,14 @@ public class ReactiveClientRegistrar {
     }
   }
 
+  /**
+   * Registers the client's {@code <id>WebClient} and {@code <id>TokenService} beans.
+   *
+   * <p>Derive a client from the {@code WebClient} once and keep it, not per call: each
+   * {@code mutate()...build()} on Boot's {@code WebClient.Builder} builds the codecs anew. The
+   * {@code WebClient} sends a body given as a publisher as it is produced, so a large upload goes
+   * through it.</p>
+   */
   public void registerBeans(String clientId, ClientProperties properties) {
     BearerAuthRequirements.requireTokenUrl(clientId, properties);
     if (properties.isLoggingEnabled() && logbookSupport == null) {
