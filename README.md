@@ -395,6 +395,8 @@ For each entry in the `http-clients` map with key `clientId`, the registered bea
 
 Derive a client from `{clientId}WebClient` once, at bean creation, not per call: every `mutate()...build()` on Boot's `WebClient.Builder` rebuilds all codecs, about 120 to 160 µs per build against about 20 µs for a plain builder (measured on the 3.0.0 code).
 
+The `{clientId}WebClient` sends a body given as a publisher (for example `body(BodyInserters.fromDataBuffers(flux))`) as it is produced, without holding it whole first. A large upload goes through it.
+
 ### REST clients (`client-type: jdk` or `client-type: apache`)
 
 | Bean Name | Type |
@@ -404,6 +406,8 @@ Derive a client from `{clientId}WebClient` once, at bean creation, not per call:
 | `{clientId}TokenService` | `SyncTokenService` |
 
 The library builds each client's parts once — the HTTP client with its mTLS, pool and time limits, the interceptors in their order, the observation registry, the base URL and the error handling — and makes the `RestClient` from them directly.
+
+**A `{clientId}RestClient` holds a request body whole in memory before it sends it.** The client has interceptors: an `OutboundInterceptorContribution` of the application, the refused-token hook of a bearer client, and resilience, fixed headers, compression and Logbook where configured. Spring passes a request body through interceptors as one byte array, so the whole body is in the heap for each upload in flight. For JSON bodies of a few kilobytes this costs nothing. A large upload goes through a `client-type: netty` client's `{clientId}WebClient` with a streamed body, declared as a second client for the same backend if the application uses `RestClient` for its other calls.
 
 #### No `RestTemplate` since 3.0.0
 
