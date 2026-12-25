@@ -20,8 +20,17 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   instead of 4.2.0 (Spring Framework 7.1.0 → 7.1.1, Jackson 3.1.8 → 3.1.9, Netty 4.2.20 → 4.2.22,
   Reactor Core 3.9.0 → 3.9.1, Reactor Netty 1.4.0 → 1.4.1, Micrometer 1.18.0 → 1.18.1). An
   application that imports a Spring Boot BOM keeps the versions of that BOM. One without a BOM
-  receives these versions, except Jackson, which it still receives at 3.1.2 as with 3.0.0.
+  receives these versions.
   maven-surefire/failsafe 3.6.1 → 3.7.0 and maven-source-plugin 3.4.0 → 3.5.0 are build only.
+
+### Fixed
+- `opentmf-http-clients-starter` declares `slf4j-api`. An application without a Spring Boot BOM
+  received slf4j-api 1.7.36 through httpclient5; with `spring-boot-starter` 4.2.0 beside it, Spring
+  Boot stopped at startup with "LoggerFactory is not a Logback LoggerContext but Logback is on the
+  classpath". It now receives 2.0.20, starts and logs.
+- `opentmf-http-clients-common` declares `jackson-databind`, which its code uses directly. An
+  application without a Spring Boot BOM received Jackson 3.1.2 through opentmf-commons; it now
+  receives 3.1.9, the version the library is tested with.
 
 ## [3.0.0] - 2026-11-24
 
