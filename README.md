@@ -80,6 +80,15 @@ Pick one of the three starters depending on your needs:
 </dependency>
 ```
 
+The reactive-only and the umbrella starter need a `WebClient.Builder` bean; without one the application does not start, even if all its clients are `client-type: jdk` or `apache`. Spring Boot's own starter provides it, and an application that declares its own `WebClient.Builder` bean does not need that starter:
+
+```xml
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-webclient</artifactId>
+</dependency>
+```
+
 For **REST** clients, the default transport is JDK HttpClient (Java 11+) — no extra dependency needed. If you prefer Apache HttpClient 5 (e.g. for advanced connection pool tuning), add it explicitly:
 
 ```xml

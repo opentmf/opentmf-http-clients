@@ -14,6 +14,8 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   body, which it sends as the body is produced. The Javadoc of the reactive clients' registration
   also says to derive a client from `{clientId}WebClient` once, not per call, as the README has
   since 3.0.0.
+- README: the reactive-only and the umbrella starter need a `WebClient.Builder` bean, which
+  `spring-boot-starter-webclient` provides; without one the application does not start.
 
 ### Changed
 - Dependency and build-tooling updates: the library is built and tested with Spring Boot 4.2.1
@@ -24,6 +26,10 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   maven-surefire/failsafe 3.6.1 → 3.7.0 and maven-source-plugin 3.4.0 → 3.5.0 are build only.
 
 ### Fixed
+- An application with only `opentmf-http-clients-starter-reactive` starts. In 2.5.1 and 3.0.0 it
+  stopped at startup with a `FileNotFoundException` for a class of `opentmf-http-clients-rest`,
+  which that starter does not bring: the JDK and Apache backends of the synchronous clients were
+  configured without it. They are now configured only when that module is present.
 - `opentmf-http-clients-starter` declares `slf4j-api`. An application without a Spring Boot BOM
   received slf4j-api 1.7.36 through httpclient5; with `spring-boot-starter` 4.2.0 beside it, Spring
   Boot stopped at startup with "LoggerFactory is not a Logback LoggerContext but Logback is on the
