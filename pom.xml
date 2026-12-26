@@ -257,9 +257,8 @@
                     detected JDK is not 17.x.</message>
                 </requireJavaVersion>
                 <requireMavenVersion>
-                  <version>[3.9,3.10)</version>
-                  <message>Build with Maven 3.9.x. The detected Maven version is outside that
-                    range.</message>
+                  <version>[3.9,3.11)</version>
+                  <message>Build requires Maven 3.9.x or 3.10.x.</message>
                 </requireMavenVersion>
               </rules>
             </configuration>

@@ -1473,10 +1473,10 @@ import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 
 Work goes to `develop` through a pull request.
 
-- **Build locally with JDK 17 and Maven 3.9.x**; the build refuses other versions. `mvn clean
-  verify` builds every module and runs the unit and integration tests and the per-module coverage
-  checks. No Docker is needed. The repository's Maven wrapper, `./mvnw`, runs Maven 3.9.16
-  (downloaded once and checked against its sha256); any local Maven 3.9.x works as well.
+- **Build locally with JDK 17 and Maven 3.9.x or 3.10.x**; the build refuses other versions.
+  `mvn clean verify` builds every module and runs the unit and integration tests and the per-module
+  coverage checks. No Docker is needed. The repository's Maven wrapper, `./mvnw`, runs Maven 3.9.16
+  (downloaded once and checked against its sha256); any local Maven 3.9.x or 3.10.x works as well.
 - **No CI:** nothing is built on GitHub, neither for a push nor for a pull request.
 - **The proof of a change is the maintainers' local gate**, `./mvnw -Psonar clean verify`: every
   module's tests and coverage checks green, and the local SonarQube at zero new issues. For a

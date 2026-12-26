@@ -24,6 +24,7 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   application that imports a Spring Boot BOM keeps the versions of that BOM. One without a BOM
   receives these versions.
   maven-surefire/failsafe 3.6.1 → 3.7.0 and maven-source-plugin 3.4.0 → 3.5.0 are build only.
+- The build accepts Maven 3.10.x as well as 3.9.x.
 
 ### Fixed
 - An application with only `opentmf-http-clients-starter-reactive` starts. In 2.5.1 and 3.0.0 it
