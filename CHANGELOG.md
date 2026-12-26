@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 This project is the successor to [opentmf-web-clients](https://github.com/opentmf/opentmf-web-clients) (v1x).
 For migration guidance from the predecessor, see the [Migration from opentmf-web-clients](README.md#migration-from-v1x) section in the README.
 
-## [3.0.1] - 2026-12-12
+## [3.0.1] - 2026-12-25
 
 ### Added
 - README and Javadoc: a `{clientId}RestClient` holds a request body whole in memory before it
@@ -14,6 +14,30 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   body, which it sends as the body is produced. The Javadoc of the reactive clients' registration
   also says to derive a client from `{clientId}WebClient` once, not per call, as the README has
   since 3.0.0.
+- README: the reactive-only and the umbrella starter need a `WebClient.Builder` bean, which
+  `spring-boot-starter-webclient` provides; without one the application does not start.
+
+### Changed
+- Dependency and build-tooling updates: the library is built and tested with Spring Boot 4.2.1
+  instead of 4.2.0 (Spring Framework 7.1.0 → 7.1.1, Jackson 3.1.8 → 3.1.9, Netty 4.2.20 → 4.2.22,
+  Reactor Core 3.9.0 → 3.9.1, Reactor Netty 1.4.0 → 1.4.1, Micrometer 1.18.0 → 1.18.1). An
+  application that imports a Spring Boot BOM keeps the versions of that BOM. One without a BOM
+  receives these versions.
+  maven-surefire/failsafe 3.6.1 → 3.7.0 and maven-source-plugin 3.4.0 → 3.5.0 are build only.
+- The build accepts Maven 3.10.x as well as 3.9.x.
+
+### Fixed
+- An application with only `opentmf-http-clients-starter-reactive` starts. In 2.5.1 and 3.0.0 it
+  stopped at startup with a `FileNotFoundException` for a class of `opentmf-http-clients-rest`,
+  which that starter does not bring: the JDK and Apache backends of the synchronous clients were
+  configured without it. They are now configured only when that module is present.
+- `opentmf-http-clients-starter` declares `slf4j-api`. An application without a Spring Boot BOM
+  received slf4j-api 1.7.36 through httpclient5; with `spring-boot-starter` 4.2.0 beside it, Spring
+  Boot stopped at startup with "LoggerFactory is not a Logback LoggerContext but Logback is on the
+  classpath". It now receives 2.0.20, starts and logs.
+- `opentmf-http-clients-common` declares `jackson-databind`, which its code uses directly. An
+  application without a Spring Boot BOM received Jackson 3.1.2 through opentmf-commons; it now
+  receives 3.1.9, the version the library is tested with.
 
 ## [3.0.0] - 2026-11-24
 
