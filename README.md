@@ -80,7 +80,7 @@ Pick one of the three starters depending on your needs:
 </dependency>
 ```
 
-The reactive-only and the umbrella starter need a `WebClient.Builder` bean; without one the application does not start, even if all its clients are `client-type: jdk` or `apache`. Spring Boot's own starter provides it, and an application that declares its own `WebClient.Builder` bean does not need that starter:
+A reactive client (`client-type: netty`) needs a `WebClient.Builder` bean; without one the application does not start, and the error names the client. An application whose clients are all `jdk` or `apache` needs none. Spring Boot's own starter provides the bean, and an application that declares its own `WebClient.Builder` does not need that starter:
 
 ```xml
 <dependency>
