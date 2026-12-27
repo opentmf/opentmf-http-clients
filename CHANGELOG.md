@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 This project is the successor to [opentmf-web-clients](https://github.com/opentmf/opentmf-web-clients) (v1x).
 For migration guidance from the predecessor, see the [Migration from opentmf-web-clients](README.md#migration-from-v1x) section in the README.
 
-## [3.0.1] - 2026-12-25
+## [3.0.1] - 2026-12-27
 
 ### Added
 - README and Javadoc: a `{clientId}RestClient` holds a request body whole in memory before it
@@ -23,8 +23,8 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   Reactor Core 3.9.0 → 3.9.1, Reactor Netty 1.4.0 → 1.4.1, Micrometer 1.18.0 → 1.18.1). An
   application that imports a Spring Boot BOM keeps the versions of that BOM. One without a BOM
   receives these versions.
-  maven-surefire/failsafe 3.6.1 → 3.7.0, maven-source-plugin 3.4.0 → 3.5.0 and
-  maven-enforcer-plugin 3.7.0 → 3.8.0 are build only.
+  opentmf-mockserver 2.1.17 → 2.1.18 is for the tests only; maven-surefire/failsafe 3.6.1 → 3.7.0,
+  maven-source-plugin 3.4.0 → 3.5.0 and maven-enforcer-plugin 3.7.0 → 3.8.0 are build only.
 - The build requires Maven 3.10.2 or a later 3.10.x instead of 3.9.x, which the enforcer
   plugin checks. Applications that use the library are not affected.
 
