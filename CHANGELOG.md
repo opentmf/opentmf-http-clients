@@ -23,7 +23,8 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   Reactor Core 3.9.0 → 3.9.1, Reactor Netty 1.4.0 → 1.4.1, Micrometer 1.18.0 → 1.18.1). An
   application that imports a Spring Boot BOM keeps the versions of that BOM. One without a BOM
   receives these versions.
-  maven-surefire/failsafe 3.6.1 → 3.7.0 and maven-source-plugin 3.4.0 → 3.5.0 are build only.
+  maven-surefire/failsafe 3.6.1 → 3.7.0, maven-source-plugin 3.4.0 → 3.5.0 and
+  maven-enforcer-plugin 3.7.0 → 3.8.0 are build only.
 - The build accepts Maven 3.10.x as well as 3.9.x.
 
 ### Fixed
