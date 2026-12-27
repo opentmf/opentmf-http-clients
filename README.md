@@ -80,6 +80,15 @@ Pick one of the three starters depending on your needs:
 </dependency>
 ```
 
+A reactive client (`client-type: netty`) needs a `WebClient.Builder` bean; without one the application does not start, and the error names the client. An application whose clients are all `jdk` or `apache` needs none. Spring Boot's own starter provides the bean, and an application that declares its own `WebClient.Builder` does not need that starter:
+
+```xml
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-webclient</artifactId>
+</dependency>
+```
+
 For **REST** clients, the default transport is JDK HttpClient (Java 11+) — no extra dependency needed. If you prefer Apache HttpClient 5 (e.g. for advanced connection pool tuning), add it explicitly:
 
 ```xml
@@ -1464,12 +1473,11 @@ import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 
 Work goes to `develop` through a pull request.
 
-- **Build locally with JDK 17 and Maven 3.9.x**; the build refuses other versions. `mvn clean
-  verify` builds every module and runs the unit and integration tests and the per-module coverage
-  checks. No Docker is needed. The repository's Maven wrapper, `./mvnw`, runs Maven 3.9.16
-  (downloaded once and checked against its sha256); any local Maven 3.9.x works as well.
+- **Build locally with JDK 17 and Maven 3.10.2 or a later 3.10.x**; the enforcer plugin
+  checks both and the build refuses other versions. `mvn clean verify` builds every module and runs
+  the unit and integration tests and the per-module coverage checks. No Docker is needed.
 - **No CI:** nothing is built on GitHub, neither for a push nor for a pull request.
-- **The proof of a change is the maintainers' local gate**, `./mvnw -Psonar clean verify`: every
+- **The proof of a change is the maintainers' local gate**, `mvn -Psonar clean verify`: every
   module's tests and coverage checks green, and the local SonarQube at zero new issues. For a
   change of behaviour it also includes a compatibility report measured against the released
   version (see `docs/`). A pull request merges on that gate.

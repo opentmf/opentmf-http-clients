@@ -48,14 +48,31 @@ import reactor.netty.resources.ConnectionProvider;
 public class ReactiveClientRegistrar {
 
   private final ConfigurableListableBeanFactory factory;
-  private final WebClient.Builder webClientBuilder;
+  private final WebClient.@Nullable Builder webClientBuilder;
   private final ReactiveLogbookSupport logbookSupport;
   private final ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider;
   private final ObjectProvider<TokenFetchMeters> tokenFetchMetersProvider;
 
+  /**
+   * Takes the application's {@code WebClient.Builder} if it has one. An application whose clients
+   * are all synchronous needs none; building a reactive client without one is refused.
+   *
+   * @since 3.0.1
+   */
   @Autowired
   public ReactiveClientRegistrar(ConfigurableApplicationContext ctx,
-      WebClient.Builder webClientBuilder,
+      ObjectProvider<WebClient.Builder> webClientBuilderProvider,
+      ObjectProvider<ReactiveLogbookSupport> logbookSupportProvider,
+      ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
+      ObjectProvider<ObservationRegistry> observationRegistryProvider,
+      ObjectProvider<TokenFetchMeters> tokenFetchMetersProvider) {
+    // Once: Boot's builder is a prototype bean, and every client comes off the same one
+    this(ctx, webClientBuilderProvider.getIfAvailable(), logbookSupportProvider,
+        resilienceRegistriesProvider, observationRegistryProvider, tokenFetchMetersProvider);
+  }
+
+  public ReactiveClientRegistrar(ConfigurableApplicationContext ctx,
+      WebClient.@Nullable Builder webClientBuilder,
       ObjectProvider<ReactiveLogbookSupport> logbookSupportProvider,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
       ObjectProvider<ObservationRegistry> observationRegistryProvider,
@@ -71,7 +88,7 @@ public class ReactiveClientRegistrar {
     // With Micrometer-tracing configured, its propagating handler then emits W3C trace context
     // (traceparent) on every outbound request; without a tracer the observation is a no-op.
     var observationRegistry = observationRegistryProvider.getIfAvailable();
-    if (observationRegistry != null) {
+    if (webClientBuilder != null && observationRegistry != null) {
       webClientBuilder.observationRegistry(observationRegistry);
     }
   }
@@ -147,6 +164,12 @@ public class ReactiveClientRegistrar {
   private WebClient build(String connectionName, String resilienceName,
       ClientProperties properties, ConnectionProvider connectionProvider,
       WebClientAssembler assembler, boolean tokenCalls) {
+    if (webClientBuilder == null) {
+      throw new IllegalStateException("Client '" + connectionName + "' is reactive and needs a "
+          + "WebClient.Builder bean, which the application does not have. "
+          + "Add spring-boot-starter-webclient, declare a WebClient.Builder bean, "
+          + "or change to client-type: jdk.");
+    }
     try {
       Consumer<Connection> logbookHandler = logbookHandler(properties, tokenCalls);
       var httpClient = WebClientConfigUtil.httpClient(

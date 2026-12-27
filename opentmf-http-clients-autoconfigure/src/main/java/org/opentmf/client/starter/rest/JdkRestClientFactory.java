@@ -12,10 +12,14 @@ import org.opentmf.client.common.resilience.ResilienceRegistries;
 import org.opentmf.client.rest.service.api.OutboundInterceptorContribution;
 import org.opentmf.client.rest.util.GzipClientHttpRequestInterceptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 
 @Configuration(proxyBeanMethods = false)
+// The superclass implements a type of opentmf-http-clients-rest, so without that module Spring
+// cannot even read this configuration. Conditioned on the module, as RestClientRegistrar is.
+@ConditionalOnClass(name = "org.opentmf.client.rest.service.api.SyncTokenService")
 @Slf4j
 public class JdkRestClientFactory extends AbstractRestClientFactory {
 

@@ -26,7 +26,11 @@ import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnClass(name = "org.apache.hc.client5.http.impl.classic.CloseableHttpClient")
+// The superclass implements a type of opentmf-http-clients-rest, so without that module Spring
+// cannot even read this configuration. Conditioned on the module, as RestClientRegistrar is.
+@ConditionalOnClass(name = {
+    "org.apache.hc.client5.http.impl.classic.CloseableHttpClient",
+    "org.opentmf.client.rest.service.api.SyncTokenService"})
 @Slf4j
 public class ApacheRestClientFactory extends AbstractRestClientFactory {
 
