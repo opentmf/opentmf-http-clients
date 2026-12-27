@@ -56,7 +56,6 @@ Pick one of the three starters depending on your needs:
 <dependency>
   <groupId>org.opentmf.client</groupId>
   <artifactId>opentmf-http-clients-starter-rest</artifactId>
-  <type>pom</type>
 </dependency>
 ```
 
@@ -66,7 +65,6 @@ Pick one of the three starters depending on your needs:
 <dependency>
   <groupId>org.opentmf.client</groupId>
   <artifactId>opentmf-http-clients-starter-reactive</artifactId>
-  <type>pom</type>
 </dependency>
 ```
 
@@ -76,7 +74,6 @@ Pick one of the three starters depending on your needs:
 <dependency>
   <groupId>org.opentmf.client</groupId>
   <artifactId>opentmf-http-clients-starter</artifactId>
-  <type>pom</type>
 </dependency>
 ```
 
@@ -1369,14 +1366,12 @@ This project replaces `opentmf-web-clients` (v1.x). The key changes are:
 <dependency>
   <groupId>org.opentmf.client</groupId>
   <artifactId>opentmf-http-clients-starter</artifactId>
-  <type>pom</type>
 </dependency>
 
 <!-- Or REST-only / reactive-only -->
 <dependency>
   <groupId>org.opentmf.client</groupId>
   <artifactId>opentmf-http-clients-starter-rest</artifactId>
-  <type>pom</type>
 </dependency>
 ```
 
