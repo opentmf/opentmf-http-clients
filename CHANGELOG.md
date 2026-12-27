@@ -25,7 +25,11 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   receives these versions.
   maven-surefire/failsafe 3.6.1 → 3.7.0, maven-source-plugin 3.4.0 → 3.5.0 and
   maven-enforcer-plugin 3.7.0 → 3.8.0 are build only.
-- The build accepts Maven 3.10.x as well as 3.9.x.
+- The build requires Maven 3.10.2 or a later 3.10.x instead of 3.9.x, which the enforcer
+  plugin checks. Applications that use the library are not affected.
+
+### Removed
+- The Maven wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper`): build with a local `mvn`.
 
 ### Fixed
 - An application with only `opentmf-http-clients-starter-reactive` starts. In 2.5.1 and 3.0.0 it
