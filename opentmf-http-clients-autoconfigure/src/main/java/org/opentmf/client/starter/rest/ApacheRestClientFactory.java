@@ -8,8 +8,10 @@ import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.impl.routing.DefaultProxyRoutePlanner;
+import org.apache.hc.client5.http.io.HttpClientConnectionManager;
 import org.apache.hc.client5.http.ssl.ClientTlsStrategyBuilder;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.io.SocketConfig;
@@ -19,7 +21,9 @@ import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.resilience.ResilienceRegistries;
 import org.opentmf.client.rest.service.api.OutboundInterceptorContribution;
 import org.opentmf.client.starter.ApachePoolMeters;
+import org.opentmf.client.starter.ClientMeters;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
@@ -36,13 +40,31 @@ public class ApacheRestClientFactory extends AbstractRestClientFactory {
 
   private final ApachePoolMeters poolMeters;
 
+  /**
+   * With the meters of the clients it builds.
+   *
+   * @since 3.1.0
+   */
+  @Autowired
+  public ApacheRestClientFactory(ObjectProvider<RestLogbookSupport> logbookSupportProvider,
+      ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
+      ObjectProvider<ApachePoolMeters> poolMetersProvider,
+      ObjectProvider<ObservationRegistry> observationRegistryProvider,
+      ObjectProvider<OutboundInterceptorContribution> contributionsProvider,
+      ObjectProvider<ClientMeters> clientMetersProvider) {
+    super(logbookSupportProvider, resilienceRegistriesProvider, observationRegistryProvider,
+        contributionsProvider, clientMetersProvider.getIfAvailable());
+    this.poolMeters = poolMetersProvider.getIfAvailable();
+  }
+
+  /** With the pool's meters only. */
   public ApacheRestClientFactory(ObjectProvider<RestLogbookSupport> logbookSupportProvider,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
       ObjectProvider<ApachePoolMeters> poolMetersProvider,
       ObjectProvider<ObservationRegistry> observationRegistryProvider,
       ObjectProvider<OutboundInterceptorContribution> contributionsProvider) {
     super(logbookSupportProvider, resilienceRegistriesProvider, observationRegistryProvider,
-        contributionsProvider);
+        contributionsProvider, null);
     this.poolMeters = poolMetersProvider.getIfAvailable();
   }
 
@@ -73,10 +95,6 @@ public class ApacheRestClientFactory extends AbstractRestClientFactory {
           .setDefaultConnectionConfig(connectionConfig)
           .build();
 
-      if (poolMeters != null) {
-        poolMeters.register(clientId, connManager);
-      }
-
       var requestConfig = RequestConfig.custom()
           .setConnectionRequestTimeout(Timeout.ofMilliseconds(
               properties.getRequestTimeout().toMillis()))
@@ -86,7 +104,7 @@ public class ApacheRestClientFactory extends AbstractRestClientFactory {
           .build();
 
       HttpClientBuilder httpClientBuilder = HttpClients.custom()
-          .setConnectionManager(connManager)
+          .setConnectionManager(metered(clientId, connManager, properties))
           .setDefaultRequestConfig(requestConfig)
           // Retry policy lives in one place for all three backends: SyncClientUtil.executeWithRetry
           // / WebClientUtil.retry, opted into at the call site. Apache's default strategy would
@@ -114,11 +132,30 @@ public class ApacheRestClientFactory extends AbstractRestClientFactory {
       addResilienceInterceptor(interceptors, clientId, properties);
       addFixedHeadersInterceptor(interceptors, properties);
       addLogbookInterceptor(interceptors, properties);
-      return pipelineOf(requestFactory(httpClient, properties), interceptors, properties);
+      var pipeline = pipelineOf(clientId, requestFactory(httpClient, properties), interceptors,
+          properties);
+      showCertificateExpiry(clientId, properties);
+      return pipeline;
     } catch (Exception e) {
       throw new IllegalArgumentException(
           "Failed to create Apache RestClient for " + clientId, e);
     }
+  }
+
+  /**
+   * Registers the pool's meters and returns the manager to build the client on: the pool itself
+   * without a {@code MeterRegistry} or with {@code pool-wait-metrics-enabled: false}, else the
+   * pool with its leases timed.
+   */
+  private HttpClientConnectionManager metered(String clientId,
+      PoolingHttpClientConnectionManager connManager, ClientProperties properties) {
+    if (poolMeters == null) {
+      return connManager;
+    }
+    poolMeters.register(clientId, connManager);
+    return properties.isPoolWaitMetricsEnabled()
+        ? poolMeters.timed(clientId, connManager)
+        : connManager;
   }
 
   /**

@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.opentmf.client.bearer.model.TokenEntry;
+import org.opentmf.client.bearer.observe.TokenFetchListener;
 import org.opentmf.client.bearer.util.BearerTokenUtil;
 import org.opentmf.client.bearer.util.TokenCacheUtil;
 import org.opentmf.client.bearer.util.TokenMints;
@@ -33,6 +34,7 @@ public class SyncBearerTokenServiceImpl implements SyncBearerTokenService {
   private final Cache<String, TokenEntry> tokenCache;
   private final SyncTokenClientImpl syncTokenClient;
   private final TokenMints mints;
+  private final TokenFetchListener listener;
 
   /**
    * A {@code Retry-After} lengthens the failure memory up to the default
@@ -49,11 +51,23 @@ public class SyncBearerTokenServiceImpl implements SyncBearerTokenService {
    */
   public SyncBearerTokenServiceImpl(BearerAuthConfig config, Cache<String, TokenEntry> tokenCache,
       SyncTokenClientImpl syncTokenClient, Duration maxRetryAfter) {
+    this(config, tokenCache, syncTokenClient, maxRetryAfter, TokenFetchListener.noop());
+  }
+
+  /**
+   * As above, with a listener told of the token requests a memory failed and of the tokens an API
+   * refused; the mints themselves are reported by the token client.
+   *
+   * @since 3.1.0
+   */
+  public SyncBearerTokenServiceImpl(BearerAuthConfig config, Cache<String, TokenEntry> tokenCache,
+      SyncTokenClientImpl syncTokenClient, Duration maxRetryAfter, TokenFetchListener listener) {
     this.config = config;
     this.tokenCache = tokenCache;
     this.syncTokenClient = syncTokenClient;
     this.mints = new TokenMints(tokenCache, config.getFailureMemory(),
-        config.getRefusalMemory(), maxRetryAfter, Ticker.systemTicker());
+        config.getRefusalMemory(), maxRetryAfter, Ticker.systemTicker(), listener);
+    this.listener = listener;
   }
 
   @Override
@@ -79,7 +93,9 @@ public class SyncBearerTokenServiceImpl implements SyncBearerTokenService {
 
   @Override
   public void dropRefusedToken(String token) {
-    TokenCacheUtil.dropToken(tokenCache, token, config.getTokenField());
+    if (TokenCacheUtil.dropToken(tokenCache, token, config.getTokenField())) {
+      listener.onTokenRefused();
+    }
   }
 
   private String getTokenInternal(String additionalScopes, Map<String, String> enricher) {

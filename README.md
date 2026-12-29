@@ -124,6 +124,7 @@ Each client can override this via a per-client `client-type` property. The three
 | `base-url` | string | *(none)* | Base URL prepended to all relative request URIs |
 | `max-connections` | int | `200` | Maximum number of connections in the pool |
 | `max-connections-per-route` | int | *(max-connections)* | Per-route connection limit (Apache HttpClient only, ignored by others) |
+| `pool-wait-metrics-enabled` | boolean | `true` | Record how long a call waits for a pooled connection, with a `MeterRegistry` bean (Apache HttpClient only, ignored by others); see [Metrics](#metrics) |
 | `request-timeout` | Duration | `30s` | Connect timeout |
 | `response-timeout` | Duration | `45s` | How long to wait for the answer: one deadline for the whole exchange on `jdk`, silence per read on `apache` and `netty` — see below |
 | `exchange-timeout` | Duration | *(none)* | Opt-in bound on the whole exchange, from the send to the last byte of the body, on every client type — see below |
@@ -459,6 +460,7 @@ Independent of the per-client beans, the starter registers these singletons:
 | `opentmfResilienceMetricsBinder` | `ResilienceMetricsBinder` | resilience4j-micrometer + a `MeterRegistry` bean |
 | `opentmfApachePoolMeters` | `ApachePoolMeters` | Apache HttpClient 5 + Micrometer + a `MeterRegistry` bean |
 | `opentmfTokenFetchMeters` | `TokenFetchMeters` | Micrometer + a `MeterRegistry` bean — see [Token fetch](#token-fetch-transport-retry-typed-failure-metrics) |
+| `opentmfClientMeters` | `ClientMeters` | Micrometer + a `MeterRegistry` bean — see [Metrics](#metrics) |
 
 "A `MeterRegistry` bean" includes the one Boot's metrics auto-configuration makes (actuator or
 `spring-boot-micrometer-metrics`): the starter's auto-configuration runs after it. Before 3.0.0
@@ -752,7 +754,8 @@ and the library treats it that way:
 - **Counter** `opentmf.client.token.fetch{client=<id>, outcome=ok|retried|failed}` (Prometheus:
   `opentmf_client_token_fetch_total`) with a `MeterRegistry` bean present — one increment per mint,
   static and dynamic clients alike; cache hits are not counted. `ok` = first attempt succeeded,
-  `retried` = a later attempt did, `failed` = the mint threw (any cause). Without a `MeterRegistry`
+  `retried` = a later attempt did, `failed` = the mint threw (any cause; the causes are in
+  `opentmf.client.token.fetch.failures`, see [Metrics](#metrics)). Without a `MeterRegistry`
   bean nothing is registered. The same signal reaches code through
   `org.opentmf.client.bearer.observe.TokenFetchListener`, the extra constructor argument of
   `SyncTokenClientImpl` / `BearerTokenClientImpl` — useful when wiring the token clients by hand.
@@ -1037,6 +1040,8 @@ The library **does not automatically retry** your HTTP calls. Retry handling is 
 
 > **Note:** The only internal retries are on **bearer token retrieval**. Every token client (sync and reactive) retries a transport-level failure once — see [Token fetch](#token-fetch-transport-retry-typed-failure-metrics). Every token client additionally retries retryable statuses using the `num-retries`, `retry-wait-duration` and `max-retry-after` from the client's configuration. Both are transparent to the caller.
 
+With a `MeterRegistry` bean, every retry is counted per client and cause, yours and the token client's: see [Metrics](#metrics).
+
 Both `WebClientUtil` and `SyncClientUtil` filter retries to the following HTTP status codes:
 
 | Code | Meaning |
@@ -1270,7 +1275,7 @@ opentmf:
 - **Order:** bulkhead → circuit breaker → (time limit) → HTTP call. Your `executeWithRetry` / `WebClientUtil.retry` calls sit *outside* all of it. On sync clients, your [`OutboundInterceptorContribution`s](#an-interceptor-on-every-client-outboundinterceptorcontribution) run before the bulkhead.
 - **What trips the breaker:** connection errors, timeouts, and responses whose status is in `record-status-codes`. 4xx responses never do — they indicate caller bugs, not a degraded remote. 404 stays a normal outcome (`emptyOn404` unaffected).
 - **Rejected calls** (open circuit, full bulkhead) throw `OpenTmfClientResilienceException` — *not* part of the `OpenTmfClientResponseException` hierarchy, so the retry utilities never retry them: an open circuit means "stop calling". Map it to `503 Service Unavailable` in your error advice if you expose the failure upstream.
-- **Metrics:** with a `MeterRegistry` bean and `resilience4j-micrometer` present, `resilience4j.circuitbreaker.*` and `resilience4j.bulkhead.*` meters (tagged `name=<clientId>`) appear on the standard scrape automatically.
+- **Metrics:** (all of the library's are listed under [Metrics](#metrics)) with a `MeterRegistry` bean and `resilience4j-micrometer` present, `resilience4j.circuitbreaker.*` and `resilience4j.bulkhead.*` meters (tagged `name=<clientId>`) appear on the standard scrape automatically.
 
 ## Observability (trace-context propagation)
 
@@ -1299,6 +1304,64 @@ token host. The client's own calls keep their labels. The token clients carry th
 `TokenFetchObservationConvention` (Spring's default convention with that one label), so an
 application convention set on a client builder does not reach its token calls.
 
+## Metrics
+
+With a `MeterRegistry` bean, the library registers these meters for every client it builds, static
+or dynamic. There is nothing to switch on, and without the bean nothing is registered. `client` is
+the client's configured name; every other label has a fixed list of values. No label ever carries a
+URL, a host, a token or anything a server sent.
+
+| Meter | Type | Labels | Client types | What it tells |
+|---|---|---|---|---|
+| `opentmf.client.retries` | counter | `client`, `call`=`api`\|`token`, `cause`=`throttled`\|`unavailable`\|`transport` | all | Retries made. `api`: the client's own calls, retried by `SyncClientUtil.executeWithRetry` or `WebClientUtil.retry`. `token`: the token calls. `transport` exists for `token` only. |
+| `opentmf.client.token.fetch` | counter | `client`, `outcome`=`ok`\|`retried`\|`failed` | all, bearer | Token fetches by how they ended. |
+| `opentmf.client.token.fetch.failures` | counter | `client`, `cause`=`refused`\|`throttled`\|`unavailable`\|`transport`\|`unusable_answer`\|`rejected`\|`other` | all, bearer | The `failed` token fetches, by cause. |
+| `opentmf.client.token.suppressed` | counter | `client`, `memory`=`failure`\|`refusal` | all, bearer, with that memory set | Token requests failed at once from `failure-memory` or `refusal-memory`, without a call. |
+| `opentmf.client.token.refused` | counter | `client` | all, bearer | Tokens of this client that an API [refused as invalid](#a-token-refused-as-invalid). |
+| `opentmf.client.pool.leased`, `.available`, `.pending`, `.max` | gauge | `client` | `apache` | The connection pool now. |
+| `opentmf.client.pool.wait` | timer | `client`, `outcome`=`ok`\|`failed` | `apache` | How long each call waited for a connection of the pool. |
+| `opentmf.client.certificate.expiry` | gauge, seconds | `client`, `store`=`key`\|`trust` | all, with that store configured | Time until the first certificate of the store expires; below zero once it has. |
+| `resilience4j.circuitbreaker.*`, `resilience4j.bulkhead.*` | | `name`, … | all, with resilience enabled | See [Resilience](#resilience-circuit-breaker--bulkhead). |
+
+The counters and timers are there at zero from the moment the client is built. The names above are
+Micrometer's: in Prometheus, `opentmf.client.retries` is `opentmf_client_retries_total` and
+`opentmf.client.pool.wait` is `opentmf_client_pool_wait_seconds_count`, `_sum` and `_max`, and
+`opentmf.client.certificate.expiry` is `opentmf_client_certificate_expiry_seconds`.
+
+**The causes.** `refused` is a 4xx other than 408 and 429, for example `401 invalid_client`: a
+credential or a URL is wrong, and waiting does not help. `throttled` is 429. `unavailable` is 408 or
+a 5xx. `transport` means that no answer came back: a refused, broken or timed-out connection.
+`unusable_answer` is a success answer without a usable token (`BearerTokenResponseException`).
+`rejected` is the client's own open circuit breaker or full bulkhead. `other` is anything else.
+
+**What a retry counts.** One per retry, right before the next attempt, on the client whose call
+failed. The failure that is not retried any more is not counted, and neither is one that
+`max-retry-after` refuses to wait for. A retry of an API call because its token fetch failed counts
+as `call=token`. Not counted: a retry by code of your own (call
+`HttpClientUtil.reportRetry(failure)` before the next attempt to count it), a retry of a failure
+raised by a client the library did not build, and the retries an HTTP client makes by itself on a
+stale connection.
+
+**The refused tokens.** Counted once per token, although several calls may have been refused with
+it at the same time, and only for a token this client fetched itself. A token your application
+forwards for somebody else is not counted.
+
+**The wait for a connection.** On `apache` every call is timed, so most of the recorded waits are
+close to zero, and a full pool shows in the maximum and the sum. `failed` is a call that got no
+connection, mostly because `request-timeout` ran out. Opening the connection is not part of the
+wait. To time the wait, the library wraps the client's connection manager;
+`pool-wait-metrics-enabled: false` turns the timer and the wrapper off for a client, and the pool
+gauges stay. On `netty` the library adds no timer, because Reactor Netty has its own:
+`reactor.netty.connection.provider.pending.connections.time{name=<clientId>}`, and
+`name=<clientId>Token` for the token calls. It records only the calls that had to wait. It goes to
+Micrometer's global registry, to which Spring Boot adds the application's registry by default. The
+JDK HttpClient does not expose its pool, so a `jdk` client has no pool meters.
+
+**The certificates.** The stores are read once, when the client is built. The gauge follows the
+certificate that expires first: in the key store among the chains of its private keys, in the trust
+store among all its certificates. One old certificate in a large trust store therefore shows below
+zero although the connections work.
+
 ## Dynamic clients (`HttpClientRegistry`)
 
 The static `opentmf.http-clients.*` clients are create-once Spring beans — the right lifecycle for a fixed set of dependencies, the wrong one for clients built **programmatically at runtime** (e.g. from catalog rows that SREs change without a redeploy). For those, autowire the `HttpClientRegistry` bean:
@@ -1326,7 +1389,7 @@ Semantics:
 
 - **Grace-period close** — `replaceRestClient`/`replaceReactive`/`evict` never yank a client out from under in-flight requests: the retired client closes 30 seconds later. Closing is per-type: Apache closes its pooled connection manager gracefully; JDK uses a guarded `AutoCloseable` close (real close on Java 21+ runtimes, GC-reclaimed no-op on 17); Netty disposes the client's (and its token client's) `ConnectionProvider` gracefully.
 - **Resilience reset** — `replaceRestClient`/`replaceReactive`/`evict` also reset the name's resilience4j instances, so a re-created client starts with breaker state and configuration built from its current properties.
-- **Pool gauges** — with a `MeterRegistry` bean, every Apache client (static or dynamic) exposes `opentmf.client.pool.leased|available|pending|max{client=<name>}`; `evict` removes the gauges. Bearer clients of any type also count their mints on `opentmf.client.token.fetch{client=<name>,outcome}`.
+- **Meters** — with a `MeterRegistry` bean, a dynamic client has the same [meters](#metrics) as a static one, under its own name. `evict` removes them, except the mints counted on `opentmf.client.token.fetch`; after a `replace…` the counters go on counting, and the pool and certificate meters are the new client's.
 - Prefer `client-type: apache` for dynamic sources: real pool control and pool metrics. On the JDK type, `max-connections` is unenforceable (see below).
 
 ### Validating a configuration (`ClientPropertiesValidator`)

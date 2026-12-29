@@ -87,6 +87,10 @@ public final class SyncClientUtil {
    * to wait longer than {@code maxRetryAfter} is refused outright rather than clamped: retrying
    * early against a server that asked for room just earns another rejection.</p>
    *
+   * <p>Each retry is reported on the client whose call failed
+   * ({@link HttpClientUtil#reportRetry(Throwable)}), so it is counted in
+   * {@code opentmf.client.retries} when the application has a {@code MeterRegistry}.</p>
+   *
    * @param maxRetryAfter longest server-requested delay to honour; beyond it the call fails
    *                      immediately instead of waiting
    */
@@ -116,6 +120,7 @@ public final class SyncClientUtil {
         log.warn("Will retry. [Retry count: {}][Retry LocalTime: {}]", attempt + 1,
             LocalTime.now());
         sleep(sleepMs);
+        HttpClientUtil.reportRetry(e);
       }
     }
   }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -195,5 +196,22 @@ class SyncClientUtilTest {
     assertThatThrownBy(() -> SyncClientUtil.executeWithRetry(rejected, 3, wait))
         .isInstanceOf(OpenTmfClientResilienceException.class);
     assertThat(attempts).hasValue(1);
+  }
+
+  @Test
+  void executeWithRetry_reportsEveryRetry_rightBeforeTheNextAttempt() {
+    var events = new ArrayList<String>();
+    Supplier<String> alwaysBusy = () -> {
+      events.add("attempt");
+      var busy = new OpenTmfClientResponseException(HttpStatus.SERVICE_UNAVAILABLE);
+      busy.attachRetryListener(failure -> events.add("retry"));
+      throw busy;
+    };
+    var wait = Duration.ofMillis(1);
+
+    assertThatThrownBy(() -> SyncClientUtil.executeWithRetry(alwaysBusy, 2, wait))
+        .isInstanceOf(OpenTmfClientResponseException.class);
+
+    assertThat(events).containsExactly("attempt", "retry", "attempt", "retry", "attempt");
   }
 }

@@ -74,6 +74,10 @@ public final class WebClientUtil {
    * hand-rolling a retry loop, and erring towards waiting slightly longer is safe for a client
    * honouring a throttle. It is never more aggressive than the backoff alone.</p>
    *
+   * <p>Each retry is reported on the client whose call failed
+   * ({@link HttpClientUtil#reportRetry(Throwable)}), so it is counted in
+   * {@code opentmf.client.retries} when the application has a {@code MeterRegistry}.</p>
+   *
    * @param maxRetryAfter longest server-requested delay to honour; beyond it the sequence fails
    *                      immediately instead of waiting
    */
@@ -82,8 +86,11 @@ public final class WebClientUtil {
     return Retry.backoff(maxAttempts, duration)
         .jitter(jitterFactor)
         .doBeforeRetryAsync(retrySignal -> retryAfterDelay(retrySignal.failure(), maxRetryAfter))
-        .doAfterRetry(retrySignal -> log.warn("Will retry. [Retry count: {}][Retry LocalTime: {}]",
-            retrySignal.totalRetries(), LocalTime.now()))
+        .doAfterRetry(retrySignal -> {
+          log.warn("Will retry. [Retry count: {}][Retry LocalTime: {}]",
+              retrySignal.totalRetries(), LocalTime.now());
+          HttpClientUtil.reportRetry(retrySignal.failure());
+        })
         .filter(WebClientUtil::shouldRetryOn)
         .onRetryExhaustedThrow((retryBackoffSpec, retrySignal) -> retrySignal.failure());
   }

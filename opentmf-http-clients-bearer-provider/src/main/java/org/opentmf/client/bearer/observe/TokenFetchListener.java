@@ -1,6 +1,7 @@
 package org.opentmf.client.bearer.observe;
 
 import java.net.URI;
+import org.opentmf.client.common.observe.FailureCause;
 
 /**
  * Receives one notification per bearer-token mint, after the fetch has settled. The library's
@@ -8,6 +9,9 @@ import java.net.URI;
  * {@link Outcome#RETRIED} when a later attempt did, and {@link Outcome#FAILED} when the mint
  * threw — whatever the cause. Exactly one notification per {@code getToken} call that reached
  * the token endpoint; cache hits are not reported.
+ *
+ * <p>The other methods report what happens around a mint and do nothing unless overridden, so a
+ * listener may stay a lambda.</p>
  *
  * <p>Deliberately free of any metrics-library type, so the bearer provider stays usable without
  * Micrometer. The autoconfigure module supplies a Micrometer-backed implementation when a
@@ -26,12 +30,61 @@ public interface TokenFetchListener {
     FAILED
   }
 
+  /** Which opt-in memory of the last failed mint answered a token request. */
+  enum Memory {
+    /** {@code bearer-auth.failure-memory}: a retryable failure. */
+    FAILURE,
+    /** {@code bearer-auth.refusal-memory}: a refused credential. */
+    REFUSAL
+  }
+
   /**
    * @param tokenUrl the token endpoint, without a user part, a query or a fragment of the
    *                 configured URL
    * @param outcome  how the mint ended
    */
   void onTokenFetch(URI tokenUrl, Outcome outcome);
+
+  /**
+   * A mint failed. Called once per failed mint, in addition to
+   * {@link #onTokenFetch(URI, Outcome)} with {@link Outcome#FAILED}.
+   *
+   * @param tokenUrl the token endpoint, as in {@link #onTokenFetch(URI, Outcome)}
+   * @param cause    the kind of failure; never anything the endpoint sent
+   * @since 3.1.0
+   */
+  default void onTokenFetchFailed(URI tokenUrl, FailureCause cause) {
+  }
+
+  /**
+   * A token call is about to be attempted again: by the token client itself, or by a caller's
+   * retry that the failed mint caused.
+   *
+   * @param tokenUrl the token endpoint, as in {@link #onTokenFetch(URI, Outcome)}
+   * @param cause    why the attempt before failed
+   * @since 3.1.0
+   */
+  default void onTokenRetry(URI tokenUrl, FailureCause cause) {
+  }
+
+  /**
+   * A token request failed at once from a memory of the last failed mint, without a call to the
+   * token endpoint. Called once per request.
+   *
+   * @since 3.1.0
+   */
+  default void onTokenSuppressed(Memory memory) {
+  }
+
+  /**
+   * An API refused a token of this client as invalid, and the token was dropped from the cache.
+   * Called once per refused token: calls that were refused with the same token at the same time
+   * are one.
+   *
+   * @since 3.1.0
+   */
+  default void onTokenRefused() {
+  }
 
   /** A listener that ignores every notification. */
   static TokenFetchListener noop() {

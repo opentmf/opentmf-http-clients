@@ -14,8 +14,8 @@ import org.springframework.context.annotation.Import;
 
 /**
  * The library's auto-configuration. It runs after Boot's metrics auto-configuration, so that the
- * application's {@code MeterRegistry} exists when the meters' conditions are evaluated: the token
- * counter, the Apache pool gauges and the resilience4j binder are registered only when it does.
+ * application's {@code MeterRegistry} exists when the meters' conditions are evaluated: the
+ * library's own meters and the resilience4j binder are registered only when it does.
  * Named by class name, so the module stays optional.
  */
 @AutoConfiguration(afterName = {
@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Import;
     ResilienceAutoConfiguration.class,
     ApachePoolMetersConfiguration.class,
     TokenFetchMetersConfiguration.class,
+    ClientMetersConfiguration.class,
     org.opentmf.client.starter.reactive.ReactiveClientRegistrar.class,
     org.opentmf.client.starter.reactive.ReactiveLogbookAutoConfiguration.class,
     org.opentmf.client.starter.rest.RestClientRegistrar.class,
@@ -61,12 +62,14 @@ public class OpentmfHttpClientsAutoConfiguration {
       ObjectProvider<RestClientRegistrar> restRegistrarProvider,
       ObjectProvider<ReactiveClientRegistrar> reactiveRegistrarProvider,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
-      ObjectProvider<ApachePoolMeters> poolMetersProvider) {
+      ObjectProvider<ApachePoolMeters> poolMetersProvider,
+      ObjectProvider<ClientMeters> clientMetersProvider) {
     return new HttpClientRegistry(
         restRegistrarProvider.getIfAvailable(),
         reactiveRegistrarProvider.getIfAvailable(),
         resilienceRegistriesProvider,
         poolMetersProvider,
+        clientMetersProvider,
         DYNAMIC_CLIENT_CLOSE_GRACE);
   }
 }

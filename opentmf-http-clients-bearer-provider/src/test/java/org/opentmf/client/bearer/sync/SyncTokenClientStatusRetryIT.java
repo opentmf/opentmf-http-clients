@@ -30,6 +30,7 @@ import org.opentmf.client.bearer.observe.TokenFetchListener.Outcome;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.BearerAuthConfig;
 import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.FailureCause;
 import org.opentmf.client.rest.util.OpenTmfRestClientStatusHandler;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatusCode;
@@ -101,6 +102,8 @@ class SyncTokenClientStatusRetryIT {
     assertThat(token.get("access_token").asString()).isEqualTo("tok-1");
     assertThat(mockServer.retrieveRecordedRequests(tokenRequest())).hasSize(2);
     assertThat(listener.outcomes()).containsExactly(Outcome.RETRIED);
+    assertThat(listener.retries()).containsExactly(FailureCause.UNAVAILABLE);
+    assertThat(listener.failures()).isEmpty();
     assertThat(infoMessages()).singleElement(as(STRING))
         .contains("minted from " + tokenUrl, "attempt 2");
   }
@@ -117,6 +120,9 @@ class SyncTokenClientStatusRetryIT {
             .isEqualTo(503));
     assertThat(mockServer.retrieveRecordedRequests(tokenRequest())).hasSize(2);
     assertThat(listener.outcomes()).containsExactly(Outcome.FAILED);
+    assertThat(listener.retries()).containsExactly(FailureCause.UNAVAILABLE);
+    assertThat(listener.failures()).as("one fetch, two attempts")
+        .containsExactly(FailureCause.UNAVAILABLE);
   }
 
   @Test

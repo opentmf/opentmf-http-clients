@@ -9,6 +9,7 @@ import lombok.Generated;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
+import org.opentmf.client.common.observe.RetryListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -122,7 +123,9 @@ public class HttpClientUtil {
    * convert the auto-wrapped exception into a domain-specific type.
    *
    * <p>Captured response headers and {@code Retry-After} are carried over to the new instance;
-   * they would otherwise vanish for consumers using domain-specific exception types.</p>
+   * they would otherwise vanish for consumers using domain-specific exception types. So is the
+   * client's {@link RetryListener}: a retry of the remapped failure is still reported on the
+   * client whose call failed.</p>
    */
   public static <T extends OpenTmfClientResponseException> T remap(
       OpenTmfClientResponseException source, Class<T> targetClass) {
@@ -130,15 +133,37 @@ public class HttpClientUtil {
       T remapped = targetClass
           .getDeclaredConstructor(HttpStatusCode.class, String.class, String.class)
           .newInstance(source.getStatusCode(), source.getMessage(), source.getResponseBody());
-      remapped.setResponseDetails(source.getHeaders(), source.getRetryAfter());
-      return remapped;
+      return withDetailsOf(source, remapped);
     } catch (NoSuchMethodException e) {
       T remapped = createException(source.getStatusCode(), source.getMessage(), targetClass);
-      remapped.setResponseDetails(source.getHeaders(), source.getRetryAfter());
-      return remapped;
+      return withDetailsOf(source, remapped);
     } catch (Exception e) {
       throw new IllegalArgumentException(
           "Cannot remap to " + targetClass.getSimpleName() + ": missing required constructor.", e);
+    }
+  }
+
+  private static <T extends OpenTmfClientResponseException> T withDetailsOf(
+      OpenTmfClientResponseException source, T remapped) {
+    remapped.setResponseDetails(source.getHeaders(), source.getRetryAfter());
+    remapped.attachRetryListener(source.attachedRetryListener());
+    return remapped;
+  }
+
+  /**
+   * Tells the client whose call failed that the call is about to be attempted again. For a retry
+   * loop of its own, a consumer calls it once per retry, right before the next attempt; the
+   * library's retry utilities already do. Does nothing for a failure that did not come from a
+   * client of this library.
+   *
+   * @since 3.1.0
+   */
+  public static void reportRetry(Throwable failure) {
+    if (failure instanceof OpenTmfClientResponseException e) {
+      var listener = e.attachedRetryListener();
+      if (listener != null) {
+        listener.onRetry(e);
+      }
     }
   }
 }

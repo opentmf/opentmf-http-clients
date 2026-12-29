@@ -2,6 +2,7 @@ package org.opentmf.client.bearer.util;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Ticker;
+import java.io.Serial;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -15,6 +16,8 @@ import org.opentmf.client.bearer.exception.BearerTokenException;
 import org.opentmf.client.bearer.exception.BearerTokenResponseException;
 import org.opentmf.client.bearer.exception.BearerTokenTransportException;
 import org.opentmf.client.bearer.model.TokenEntry;
+import org.opentmf.client.bearer.observe.TokenFetchListener;
+import org.opentmf.client.bearer.observe.TokenFetchListener.Memory;
 import org.opentmf.client.common.model.ClientProperties;
 import org.springframework.http.HttpStatus;
 
@@ -44,6 +47,9 @@ import org.springframework.http.HttpStatus;
  * call. An unusable answer is never remembered. Each memory is of one key: a key's failure is
  * never served to another key. {@link #forget()} drops every remembered failure and refusal.</p>
  *
+ * <p>Every request that a memory failed is reported to the {@link TokenFetchListener}
+ * ({@link TokenFetchListener#onTokenSuppressed}): it sends no call, so nothing else shows it.</p>
+ *
  * <p>Every caller but the one that ran the mint gets its own copy of a token failure, of the same
  * type and with the same message, status, headers and cause, so no exception instance is shared
  * between callers.</p>
@@ -54,14 +60,12 @@ public final class TokenMints {
   /** The default {@code max-retry-after} of a client. */
   public static final Duration DEFAULT_MAX_RETRY_AFTER = new ClientProperties().getMaxRetryAfter();
 
-  private static final String FAILURE_MEMORY = "bearer-auth.failure-memory";
-  private static final String REFUSAL_MEMORY = "bearer-auth.refusal-memory";
-
   private final Cache<String, TokenEntry> cache;
   private final @Nullable Duration failureMemory;
   private final @Nullable Duration refusalMemory;
   private final Duration maxRetryAfter;
   private final Ticker ticker;
+  private final TokenFetchListener listener;
   private final Map<String, CompletableFuture<TokenEntry>> inFlight = new ConcurrentHashMap<>();
   private final Map<String, Remembered> failures = new ConcurrentHashMap<>();
 
@@ -92,11 +96,23 @@ public final class TokenMints {
    */
   public TokenMints(Cache<String, TokenEntry> cache, @Nullable Duration failureMemory,
       @Nullable Duration refusalMemory, Duration maxRetryAfter, Ticker ticker) {
+    this(cache, failureMemory, refusalMemory, maxRetryAfter, ticker, TokenFetchListener.noop());
+  }
+
+  /**
+   * As above, with a listener told of every token request that a memory failed.
+   *
+   * @since 3.1.0
+   */
+  public TokenMints(Cache<String, TokenEntry> cache, @Nullable Duration failureMemory,
+      @Nullable Duration refusalMemory, Duration maxRetryAfter, Ticker ticker,
+      TokenFetchListener listener) {
     this.cache = cache;
     this.failureMemory = failureMemory;
     this.refusalMemory = refusalMemory;
     this.maxRetryAfter = maxRetryAfter;
     this.ticker = ticker;
+    this.listener = listener;
   }
 
   /**
@@ -116,6 +132,9 @@ public final class TokenMints {
       }
       mine.complete(entry);
       return entry;
+    } catch (Suppressed e) {
+      mine.completeExceptionally(e);
+      throw asRuntime(delivered(e));
     } catch (RuntimeException e) {
       mine.completeExceptionally(e);
       throw e;
@@ -145,7 +164,7 @@ public final class TokenMints {
       if (failure == null) {
         callers.complete(entry);
       } else {
-        callers.completeExceptionally(forCaller(unwrap(failure)));
+        callers.completeExceptionally(delivered(unwrap(failure)));
       }
     });
     return callers;
@@ -222,22 +241,38 @@ public final class TokenMints {
 
   /**
    * What the claim of a key finds before it mints: a token cached meanwhile, or the key's
-   * remembered failure, thrown; {@code null} when the claim must mint.
+   * remembered failure, thrown as {@link Suppressed}; {@code null} when the claim must mint.
    */
   private @Nullable TokenEntry settledMeanwhile(String key) {
     var cached = cache.getIfPresent(key);
     if (cached != null) {
       return cached;
     }
-    throwIfRemembered(key);
+    var remembered = remembered(key);
+    if (remembered != null) {
+      throw new Suppressed(remembered);
+    }
     return null;
   }
 
-  private static TokenEntry await(CompletableFuture<TokenEntry> running) {
+  /**
+   * The failure one caller gets: its own copy, and a report to the listener when it comes from a
+   * memory. Every caller passes here once, the one that claimed the key and those that waited for
+   * its claim alike.
+   */
+  private Throwable delivered(Throwable failure) {
+    if (failure instanceof Suppressed suppressed) {
+      listener.onTokenSuppressed(suppressed.remembered.memory());
+      return forCaller(suppressed.remembered.failure());
+    }
+    return forCaller(failure);
+  }
+
+  private TokenEntry await(CompletableFuture<TokenEntry> running) {
     try {
       return running.get();
     } catch (ExecutionException e) {
-      throw asRuntime(forCaller(e.getCause()));
+      throw asRuntime(delivered(e.getCause()));
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Interrupted while waiting for the bearer token mint in"
@@ -255,15 +290,8 @@ public final class TokenMints {
     return new IllegalStateException("Bearer token mint failed", failure);
   }
 
-  private void throwIfRemembered(String key) {
-    var remembered = remembered(key);
-    if (remembered != null) {
-      throw remembered;
-    }
-  }
-
-  /** A copy of the remembered failure of the key while it lasts, else {@code null}. */
-  private @Nullable RuntimeException remembered(String key) {
+  /** The remembered failure of the key while it lasts, else {@code null}. */
+  private @Nullable Remembered remembered(String key) {
     var remembered = failures.get(key);
     if (remembered == null) {
       return null;
@@ -273,8 +301,8 @@ public final class TokenMints {
       return null;
     }
     log.debug("Failing a bearer token request at once: the last mint failed less than {} ago"
-        + " ({})", remembered.setting(), remembered.failure().getMessage());
-    return asRuntime(forCaller(remembered.failure()));
+        + " ({})", settingOf(remembered.memory()), remembered.failure().getMessage());
+    return remembered;
   }
 
   private void remember(String key, Throwable failure) {
@@ -283,20 +311,24 @@ public final class TokenMints {
     }
     var failureFor = failureMemory;
     var refusalFor = refusalMemory;
-    Duration memory;
-    String setting;
+    Duration lasts;
+    Memory memory;
     if (failureFor != null && isRetryable(runtime)) {
-      memory = memoryFor(failureFor, runtime);
-      setting = FAILURE_MEMORY;
+      lasts = memoryFor(failureFor, runtime);
+      memory = Memory.FAILURE;
     } else if (refusalFor != null && isRefusal(runtime)) {
-      memory = refusalFor;
-      setting = REFUSAL_MEMORY;
+      lasts = refusalFor;
+      memory = Memory.REFUSAL;
     } else {
       return;
     }
-    failures.put(key, new Remembered(runtime, ticker.read() + memory.toNanos(), setting));
+    failures.put(key, new Remembered(runtime, ticker.read() + lasts.toNanos(), memory));
     log.warn("Bearer token mint failed ({}); every token request of this key fails at once for"
-        + " {} ms ({})", runtime.getMessage(), memory.toMillis(), setting);
+        + " {} ms ({})", runtime.getMessage(), lasts.toMillis(), settingOf(memory));
+  }
+
+  private static String settingOf(Memory memory) {
+    return memory == Memory.FAILURE ? "bearer-auth.failure-memory" : "bearer-auth.refusal-memory";
   }
 
   /**
@@ -349,6 +381,7 @@ public final class TokenMints {
     if (failure instanceof BearerTokenException e && e.getTokenUrl() != null) {
       var copy = new BearerTokenException(e.getTokenUrl(), e.getStatusCode(), e.getOauthError());
       copy.setResponseDetails(e.getHeaders(), e.getRetryAfter());
+      copy.attachRetryListener(e.attachedRetryListener());
       return copy;
     }
     if (failure instanceof BearerTokenResponseException e) {
@@ -358,6 +391,23 @@ public final class TokenMints {
     return failure;
   }
 
-  private record Remembered(RuntimeException failure, long untilNanos, String setting) {
+  private record Remembered(RuntimeException failure, long untilNanos, Memory memory) {
+  }
+
+  /**
+   * How a claim ends that a memory failed; it never leaves this class. It lets every caller of the
+   * claim be told apart from one that shares the failure of a real mint.
+   */
+  private static final class Suppressed extends RuntimeException {
+
+    @Serial
+    private static final long serialVersionUID = 1L;
+
+    private final transient Remembered remembered;
+
+    private Suppressed(Remembered remembered) {
+      super(null, null, false, false);
+      this.remembered = remembered;
+    }
   }
 }

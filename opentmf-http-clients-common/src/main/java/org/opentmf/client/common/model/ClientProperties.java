@@ -46,6 +46,14 @@ public class ClientProperties {
   private Integer maxConnectionsPerRoute;
 
   /**
+   * Whether the time a call waits for a pooled connection is recorded in the timer
+   * {@code opentmf.client.pool.wait}. Only with {@code client-type: apache} and a
+   * {@code MeterRegistry} bean; false leaves the client's connection manager unwrapped and the
+   * timer unregistered, the pool gauges stay. Default true.
+   */
+  private boolean poolWaitMetricsEnabled = true;
+
+  /**
    * Time allowed for obtaining a usable connection. On JDK and Netty this is the TCP connect
    * timeout. On Apache it is the time to lease a connection from the pool
    * (connection-request timeout); Apache's actual TCP connect timeout stays at the HttpClient 5

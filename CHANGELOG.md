@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 This project is the successor to [opentmf-web-clients](https://github.com/opentmf/opentmf-web-clients) (v1x).
 For migration guidance from the predecessor, see the [Migration from opentmf-web-clients](README.md#migration-from-v1x) section in the README.
 
+## [3.1.0] - 2026-12-29
+
+### Added
+- New meters per configured client, on for every application with a `MeterRegistry` bean (README,
+  "Metrics"):
+  - `opentmf.client.retries{client, call=api|token, cause=throttled|unavailable|transport}` counts
+    the retries of the client's own calls and of its token calls.
+  - `opentmf.client.token.fetch.failures{client, cause}` counts the failed token fetches by cause:
+    `refused`, `throttled`, `unavailable`, `transport`, `unusable_answer`, `rejected` or `other`.
+  - `opentmf.client.token.suppressed{client, memory=failure|refusal}` counts the token requests
+    that `failure-memory` or `refusal-memory` failed without a call.
+  - `opentmf.client.token.refused{client}` counts the client's tokens that an API refused as
+    invalid.
+  - `opentmf.client.pool.wait{client, outcome=ok|failed}` times how long a call of an `apache`
+    client waits for a pooled connection. `pool-wait-metrics-enabled: false` turns it off per
+    client.
+  - `opentmf.client.certificate.expiry{client, store=key|trust}` shows the time until the first
+    certificate of a configured store expires.
+
+  The meters of 3.0.1 keep their names, labels and meaning. `evict` of a dynamic client removes the
+  new ones.
+- `HttpClientUtil.reportRetry(failure)`: a retry loop of the application's own calls it before the
+  next attempt to have the retry counted on the client whose call failed.
+- `TokenFetchListener` has four more methods, for a failed fetch and its cause, a retry, a request
+  failed from a memory, and a refused token. They do nothing unless overridden, so an existing
+  implementation or lambda stays as it is.
+- README: how a `netty` client's wait for a connection is read from Reactor Netty's own timer.
+
 ## [3.0.1] - 2026-12-27
 
 ### Added

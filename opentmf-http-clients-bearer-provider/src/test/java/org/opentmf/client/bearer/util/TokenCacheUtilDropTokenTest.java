@@ -3,9 +3,11 @@ package org.opentmf.client.bearer.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.opentmf.client.bearer.model.TokenEntry;
+import org.opentmf.client.bearer.observe.RecordingTokenFetchListener;
 import org.opentmf.client.bearer.reactive.BearerTokenClient;
 import org.opentmf.client.bearer.reactive.BearerTokenServiceImpl;
 import org.opentmf.client.bearer.reactive.BearerTokenServiceMockImpl;
@@ -85,5 +87,30 @@ class TokenCacheUtilDropTokenTest {
   private static TokenEntry entry(String token) {
     var data = JSON.createObjectNode().put("access_token", token).put("expires_in", 3600);
     return TokenEntry.from(data, "expires_in", 300, 0.9);
+  }
+
+  @Test
+  void bothServices_reportARefusedToken_once_andNoTokenOfSomebodyElse() {
+    var syncEvents = new RecordingTokenFetchListener();
+    var reactiveEvents = new RecordingTokenFetchListener();
+    var config = config();
+    var syncCache = TokenCacheUtil.buildTokenCache();
+    var reactiveCache = TokenCacheUtil.buildTokenCache();
+    syncCache.put("orders", entry("refused"));
+    reactiveCache.put("orders", entry("refused"));
+    BearerTokenClient neverCalled = (uri, form) -> Mono.error(new AssertionError("no mint"));
+    var sync = new SyncBearerTokenServiceImpl(config, syncCache,
+        new SyncTokenClientImpl(RestClient.create(), config), TokenMints.DEFAULT_MAX_RETRY_AFTER,
+        syncEvents);
+    var reactive = new BearerTokenServiceImpl(config, reactiveCache, neverCalled,
+        TokenMints.DEFAULT_MAX_RETRY_AFTER, reactiveEvents);
+
+    for (var token : List.of("stranger", "refused", "refused")) {
+      sync.dropRefusedToken(token);
+      reactive.dropRefusedToken(token);
+    }
+
+    assertThat(syncEvents.refused()).isEqualTo(1);
+    assertThat(reactiveEvents.refused()).isEqualTo(1);
   }
 }

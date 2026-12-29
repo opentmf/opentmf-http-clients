@@ -27,6 +27,7 @@ import org.opentmf.client.rest.service.impl.SyncBasicTokenServiceImpl;
 import org.opentmf.client.rest.util.FixedHeadersClientHttpRequestInterceptor;
 import org.opentmf.client.rest.util.RefusedTokenInterceptor;
 import org.opentmf.client.rest.util.TokenFetchObservationConvention;
+import org.opentmf.client.starter.ClientMeters;
 import org.opentmf.client.starter.TokenFetchMeters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -51,6 +52,7 @@ public class RestClientRegistrar {
   private final Map<ClientType, AbstractRestClientFactory> backends;
   private final ObjectProvider<TokenFetchMeters> tokenFetchMetersProvider;
   private final @Nullable RestLogbookSupport logbookSupport;
+  private final ObjectProvider<ClientMeters> clientMetersProvider;
 
   /**
    * @param factoryBeans the library's JDK and Apache backends, by bean name
@@ -65,6 +67,7 @@ public class RestClientRegistrar {
         .collect(Collectors.toMap(this::detectType, RestClientRegistrar::backend));
     this.tokenFetchMetersProvider = tokenFetchMetersProvider;
     this.logbookSupport = logbookSupportProvider.getIfAvailable();
+    this.clientMetersProvider = factory.getBeanProvider(ClientMeters.class);
   }
 
   /**
@@ -99,7 +102,7 @@ public class RestClientRegistrar {
     }
     var interceptors = new ArrayList<>(pipeline.interceptors());
     addRefusedTokenInterceptor(interceptors);
-    return backend.pipelineOf(pipeline.requestFactory(), interceptors, properties);
+    return backend.pipelineOf(clientId, pipeline.requestFactory(), interceptors, properties);
   }
 
   /**
@@ -151,8 +154,8 @@ public class RestClientRegistrar {
    * Builds the token service matching the client's auth configuration. Token calls run through
    * the pipeline's {@code RestClient}, so they share its decoration (incl. resilience) — all but
    * its {@code fixed-headers}, which never reach the token endpoint. Bearer mints are counted on
-   * {@code opentmf.client.token.fetch{client=<clientId>}} when a {@code MeterRegistry} bean
-   * exists.
+   * {@code opentmf.client.token.fetch{client=<clientId>}}, and what happens around them on the
+   * {@link ClientMeters}, when a {@code MeterRegistry} bean exists.
    *
    * <p>The token calls run on the client's own timeouts and retries, except where
    * {@code bearer-auth} sets the token request's own {@code request-timeout},
@@ -179,8 +182,7 @@ public class RestClientRegistrar {
   /**
    * As {@link #createTokenService(String, SyncClientPipeline)}, without the client's HTTP
    * client: the token request's own {@code request-timeout} / {@code response-timeout} cannot be
-   * applied then, and setting them fails. A {@code null} client id opts out of the token-fetch
-   * counter.
+   * applied then, and setting them fails. A {@code null} client id opts out of the token meters.
    */
   public SyncTokenService createTokenService(@Nullable String clientId, RestClient restClient,
       ClientProperties properties) {
@@ -205,12 +207,13 @@ public class RestClientRegistrar {
     }
     BearerAuthRequirements.requireTokenUrl(clientId, properties);
     var tokenFactory = tokenRequestFactory(clientId, clientFactory, properties);
+    var listener = tokenFetchListener(clientId, bearerConfig);
     var syncTokenClient = new SyncTokenClientImpl(
         tokenRestClient(restClient, tokenFactory, bearerConfig), properties, bearerConfig,
-        tokenFetchListener(clientId));
+        listener);
     var cache = TokenCacheUtil.buildTokenCache();
     var tokenService = new SyncBearerTokenServiceImpl(bearerConfig, cache, syncTokenClient,
-        properties.getMaxRetryAfter());
+        properties.getMaxRetryAfter(), listener);
     // an API's 401 with error="invalid_token" on this client drops the refused token
     RefusedTokenInterceptor.bind(restClient, tokenService::dropRefusedToken);
     return tokenService;
@@ -265,9 +268,17 @@ public class RestClientRegistrar {
     return builder.build();
   }
 
-  private TokenFetchListener tokenFetchListener(@Nullable String clientId) {
-    var meters = clientId == null ? null : tokenFetchMetersProvider.getIfAvailable();
-    return meters == null ? TokenFetchListener.noop() : meters.listenerFor(clientId);
+  private TokenFetchListener tokenFetchListener(@Nullable String clientId,
+      BearerAuthConfig bearerConfig) {
+    if (clientId == null) {
+      return TokenFetchListener.noop();
+    }
+    var fetchMeters = tokenFetchMetersProvider.getIfAvailable();
+    var fetches = fetchMeters == null
+        ? TokenFetchListener.noop() : fetchMeters.listenerFor(clientId);
+    var clientMeters = clientMetersProvider.getIfAvailable();
+    return clientMeters == null
+        ? fetches : clientMeters.tokenFetches(clientId, bearerConfig, fetches);
   }
 
   private ClientType detectType(RestClientFactory factory) {

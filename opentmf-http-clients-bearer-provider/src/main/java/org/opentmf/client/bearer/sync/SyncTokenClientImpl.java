@@ -13,11 +13,13 @@ import org.opentmf.client.bearer.exception.BearerTokenTransportException;
 import org.opentmf.client.bearer.observe.TokenFetchListener;
 import org.opentmf.client.bearer.observe.TokenFetchListener.Outcome;
 import org.opentmf.client.bearer.util.BearerTokenUtil;
+import org.opentmf.client.bearer.util.TokenFailureCauses;
 import org.opentmf.client.bearer.util.TokenStatusFailures;
 import org.opentmf.client.bearer.util.TransportFailures;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.BearerAuthConfig;
 import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.FailureCause;
 import org.opentmf.client.common.util.TokenCallProperties;
 import org.opentmf.client.common.util.TokenUrls;
 import org.opentmf.client.rest.util.SyncClientUtil;
@@ -104,6 +106,7 @@ public class SyncTokenClientImpl {
       return token;
     } catch (RuntimeException e) {
       listener.onTokenFetch(shownUrl, Outcome.FAILED);
+      listener.onTokenFetchFailed(shownUrl, TokenFailureCauses.of(e));
       throw e;
     }
   }
@@ -124,6 +127,7 @@ public class SyncTokenClientImpl {
         log.warn("Bearer token fetch from {} failed at the transport level ({}); retrying once",
             TokenUrls.shown(tokenUrl),
             TokenUrls.scrubbed(TransportFailures.describeChain(e), tokenUrl));
+        listener.onTokenRetry(TokenUrls.shown(tokenUrl), FailureCause.TRANSPORT);
       }
     }
   }
@@ -146,7 +150,7 @@ public class SyncTokenClientImpl {
       answer = requestSpec.retrieve().toEntity(String.class);
     } catch (OpenTmfClientResponseException e) {
       // an error status: the token call's own failure, its body withheld
-      throw TokenStatusFailures.toTokenFailure(tokenUrl, e);
+      throw TokenStatusFailures.toTokenFailure(tokenUrl, e, listener);
     }
     return BearerTokenUtil.readTokenResponse(tokenUrl, answer.getStatusCode(), answer.getBody(),
         config.getTokenField());

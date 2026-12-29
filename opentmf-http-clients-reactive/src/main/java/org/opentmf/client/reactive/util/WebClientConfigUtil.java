@@ -24,6 +24,7 @@ import org.opentmf.client.common.exception.OpenTmfClientNotFoundException;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.model.PeerTextInMessage;
+import org.opentmf.client.common.observe.RetryListener;
 import org.opentmf.client.common.util.ErrorBodyExtractor;
 import org.opentmf.client.common.util.HttpClientUtil;
 import org.springframework.http.HttpHeaders;
@@ -106,8 +107,20 @@ public final class WebClientConfigUtil {
    */
   public static WebClient createWebClient(WebClient.Builder webClientBuilder, HttpClient httpClient,
       ClientProperties clientProperties) {
+    return createWebClient(webClientBuilder, httpClient, clientProperties, null);
+  }
+
+  /**
+   * As {@link #createWebClient(WebClient.Builder, HttpClient, ClientProperties)}, attaching the
+   * client's {@code retryListener} to every failure, so a retry of the failed call is reported on
+   * this client.
+   *
+   * @since 3.1.0
+   */
+  public static WebClient createWebClient(WebClient.Builder webClientBuilder, HttpClient httpClient,
+      ClientProperties clientProperties, @Nullable RetryListener retryListener) {
     return createWebClient(webClientBuilder, httpClient, clientProperties,
-        clientProperties.getFixedHeaders());
+        clientProperties.getFixedHeaders(), retryListener);
   }
 
   /**
@@ -122,12 +135,12 @@ public final class WebClientConfigUtil {
     // the token address is configured, not a template: the observation's uri is the route name
     return createWebClient(
         webClientBuilder.clone().observationConvention(new TokenFetchObservationConvention()),
-        httpClient, clientProperties, Map.of());
+        httpClient, clientProperties, Map.of(), null);
   }
 
   private static WebClient createWebClient(WebClient.Builder webClientBuilder,
       HttpClient httpClient, ClientProperties clientProperties,
-      @Nullable Map<String, String> fixedHeaders) {
+      @Nullable Map<String, String> fixedHeaders, @Nullable RetryListener retryListener) {
     var builder = webClientBuilder.clone().defaultHeaders((HttpHeaders httpHeaders) -> {
           httpHeaders.add(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
           if (!CollectionUtils.isEmpty(fixedHeaders)) {
@@ -135,7 +148,7 @@ public final class WebClientConfigUtil {
           }
         })
         .clientConnector(new ReactorClientHttpConnector(httpClient))
-        .filter(errorWrappingFilter(clientProperties))
+        .filter(errorWrappingFilter(clientProperties, retryListener))
         .exchangeStrategies(buildExchangeStrategies());
     if (clientProperties.getExchangeTimeout() != null) {
       // innermost: the bound starts at the send and covers the body as every filter reads it
@@ -167,7 +180,7 @@ public final class WebClientConfigUtil {
    *     {@link PeerTextInMessage#WHOLE}
    */
   public static ExchangeFilterFunction errorWrappingFilter(@Nullable PeerTextInMessage peerText) {
-    return errorWrappingFilter(peerText, ErrorBodyExtractor.MAX_BODY_LENGTH);
+    return errorWrappingFilter(peerText, ErrorBodyExtractor.MAX_BODY_LENGTH, null);
   }
 
   /**
@@ -178,12 +191,27 @@ public final class WebClientConfigUtil {
    * @throws IllegalArgumentException when the cap length is outside its bounds
    */
   public static ExchangeFilterFunction errorWrappingFilter(ClientProperties clientProperties) {
+    return errorWrappingFilter(clientProperties, null);
+  }
+
+  /**
+   * As {@link #errorWrappingFilter(ClientProperties)}, attaching the client's
+   * {@code retryListener} to every failure, so a retry of the failed call is reported on this
+   * client.
+   *
+   * @throws IllegalArgumentException when the cap length is outside its bounds
+   * @since 3.1.0
+   */
+  public static ExchangeFilterFunction errorWrappingFilter(ClientProperties clientProperties,
+      @Nullable RetryListener retryListener) {
     return errorWrappingFilter(clientProperties.getPeerTextInMessage(),
-        ErrorBodyExtractor.requireCapLength(clientProperties.getPeerTextCapLength()));
+        ErrorBodyExtractor.requireCapLength(clientProperties.getPeerTextCapLength()),
+        retryListener);
   }
 
   private static ExchangeFilterFunction errorWrappingFilter(
-      @Nullable PeerTextInMessage peerText, int capLength) {
+      @Nullable PeerTextInMessage peerText, int capLength,
+      @Nullable RetryListener retryListener) {
     return ExchangeFilterFunction.ofResponseProcessor(response -> {
       if (!response.statusCode().isError()) {
         return Mono.just(response);
@@ -202,6 +230,7 @@ public final class WebClientConfigUtil {
                 ? new OpenTmfClientNotFoundException(status, message, rawBody)
                 : new OpenTmfClientResponseException(status, message, rawBody);
             ex.setResponseDetails(headers, HttpClientUtil.retryAfterFor(status, headers));
+            ex.attachRetryListener(retryListener);
             return Mono.error(ex);
           });
     });
