@@ -1,16 +1,22 @@
 package org.opentmf.client.starter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockserver.model.HttpRequest.request;
+import static org.mockserver.model.HttpResponse.response;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.mockserver.integration.ClientAndServer;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
 
 /**
  * The library's meters in an application started the way a service starts: auto-configuration
@@ -35,7 +41,7 @@ class MetersInAStartedApplicationIT {
   }
 
   @Test
-  void aStartedApplication_hasTheFiveMeters_andTheResilienceBinder() {
+  void aStartedApplication_hasTheClientsMeters_andTheResilienceBinder() {
     try (var context = new SpringApplicationBuilder(Service.class)
         .web(WebApplicationType.NONE)
         .properties(
@@ -54,9 +60,52 @@ class MetersInAStartedApplicationIT {
       for (var gauge : POOL_GAUGES) {
         assertThat(registry.find(gauge).tag("client", "backend").gauge()).as(gauge).isNotNull();
       }
+      assertThat(registry.find(ClientMeters.RETRIES).tag("client", "backend").counters())
+          .as("opentmf.client.retries{client=backend}, two for the calls, three for the token")
+          .hasSize(5);
+      assertThat(registry.find(ClientMeters.TOKEN_FETCH_FAILURES).tag("client", "backend")
+          .counters()).as("one per cause").hasSize(7);
+      assertThat(registry.find(ApachePoolMeters.POOL_WAIT).tag("client", "backend").timers())
+          .as("one per outcome").hasSize(2);
       assertThat(context.getBeanProvider(ResilienceMetricsBinder.class).getIfAvailable())
           .as("the resilience4j meters binder")
           .isNotNull();
+    }
+  }
+
+  /**
+   * The library adds no wait timer of its own for {@code client-type: netty}: Reactor Netty has
+   * one, which reaches the application's registry under the client's name.
+   */
+  @Test
+  void aReactiveClientsWaitForAConnection_isInReactorNettysOwnTimer() {
+    var server = ClientAndServer.startClientAndServer();
+    server.when(request()).respond(response().withBody("ok")
+        .withDelay(TimeUnit.MILLISECONDS, 300));
+    try (var context = new SpringApplicationBuilder(Service.class)
+        .web(WebApplicationType.NONE)
+        .properties(
+            "opentmf.http-clients.waiting.client-type=netty",
+            "opentmf.http-clients.waiting.base-url=http://localhost:" + server.getLocalPort(),
+            "opentmf.http-clients.waiting.max-connections=1")
+        .run()) {
+      var client = context.getBean("waitingWebClient", WebClient.class);
+
+      var answers = Flux.range(0, 2)
+          .flatMap(i -> client.get().uri("/orders").retrieve().bodyToMono(String.class))
+          .collectList().block(Duration.ofSeconds(20));
+
+      assertThat(answers).containsExactly("ok", "ok");
+      var waits = context.getBean(MeterRegistry.class)
+          .find("reactor.netty.connection.provider.pending.connections.time")
+          .tag("name", "waiting").timers();
+      assertThat(waits).as("the second call waited for the only connection")
+          .anySatisfy(timer -> {
+            assertThat(timer.count()).isPositive();
+            assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isGreaterThan(100.0);
+          });
+    } finally {
+      server.stop();
     }
   }
 }

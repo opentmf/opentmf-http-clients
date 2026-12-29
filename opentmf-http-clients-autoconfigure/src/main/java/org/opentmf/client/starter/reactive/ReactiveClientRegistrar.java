@@ -14,6 +14,7 @@ import org.opentmf.client.bearer.reactive.BearerTokenServiceImpl;
 import org.opentmf.client.bearer.reactive.BearerTokenServiceMockImpl;
 import org.opentmf.client.bearer.util.TokenCacheUtil;
 import org.opentmf.client.common.model.AuthType;
+import org.opentmf.client.common.model.BearerAuthConfig;
 import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.util.BearerAuthRequirements;
 import org.opentmf.client.common.util.TokenCallProperties;
@@ -24,6 +25,7 @@ import org.opentmf.client.reactive.service.impl.BasicTokenServiceImpl;
 import org.opentmf.client.reactive.service.impl.NoOpTokenService;
 import org.opentmf.client.reactive.util.RefusedTokenFilter;
 import org.opentmf.client.reactive.util.WebClientConfigUtil;
+import org.opentmf.client.starter.ClientMeters;
 import org.opentmf.client.starter.TokenFetchMeters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +54,7 @@ public class ReactiveClientRegistrar {
   private final ReactiveLogbookSupport logbookSupport;
   private final ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider;
   private final ObjectProvider<TokenFetchMeters> tokenFetchMetersProvider;
+  private final ObjectProvider<ClientMeters> clientMetersProvider;
 
   /**
    * Takes the application's {@code WebClient.Builder} if it has one. An application whose clients
@@ -82,6 +85,7 @@ public class ReactiveClientRegistrar {
     this.logbookSupport = logbookSupportProvider.getIfAvailable();
     this.resilienceRegistriesProvider = resilienceRegistriesProvider;
     this.tokenFetchMetersProvider = tokenFetchMetersProvider;
+    this.clientMetersProvider = factory.getBeanProvider(ClientMeters.class);
     // Every library-built WebClient (static, dynamic, token) comes off this builder. Handing it
     // the application's ObservationRegistry makes outbound calls observable regardless of
     // whether the injected builder was Boot's observation-aware one or a bare WebClient.builder().
@@ -136,12 +140,19 @@ public class ReactiveClientRegistrar {
    *
    * <p>The {@code resilienceName} deliberately differs from {@code connectionName} for token
    * clients: the token WebClient gets its own connection pool ({@code <id>Token}) but shares the
-   * OWNING client's resilience instances, so a broken token endpoint opens the same circuit.</p>
+   * OWNING client's resilience instances, so a broken token endpoint opens the same circuit. The
+   * client's {@link ClientMeters} carry the {@code resilienceName} too.</p>
    */
   public WebClient createWebClient(String connectionName, String resilienceName,
       ClientProperties properties, ConnectionProvider connectionProvider) {
+    var clientMeters = clientMetersProvider.getIfAvailable();
+    var retryListener = clientMeters == null ? null : clientMeters.apiRetries(resilienceName);
     var webClient = build(connectionName, resilienceName, properties, connectionProvider,
-        WebClientConfigUtil::createWebClient, false);
+        (builder, httpClient, clientProperties) -> WebClientConfigUtil.createWebClient(
+            builder, httpClient, clientProperties, retryListener), false);
+    if (clientMeters != null) {
+      clientMeters.certificateExpiry(resilienceName, properties);
+    }
     if (properties.getAuthType() != AuthType.BEARER || properties.getBearerAuth().isUseMock()) {
       return webClient;
     }
@@ -230,16 +241,21 @@ public class ReactiveClientRegistrar {
         ? suppliedTokenWebClient
         : createTokenWebClient(clientId + "Token", clientId, properties,
             WebClientConfigUtil.buildConnectionProvider(clientId + "Token", properties));
+    var listener = tokenFetchListener(clientId, bearerConfig);
     var tokenClient = new BearerTokenClientImpl(properties, bearerConfig, tokenWebClient,
-        tokenFetchListener(clientId));
+        listener);
     var cache = TokenCacheUtil.buildTokenCache();
     return new BearerTokenServiceImpl(bearerConfig, cache, tokenClient,
-        properties.getMaxRetryAfter());
+        properties.getMaxRetryAfter(), listener);
   }
 
-  private TokenFetchListener tokenFetchListener(String clientId) {
-    var meters = tokenFetchMetersProvider.getIfAvailable();
-    return meters == null ? TokenFetchListener.noop() : meters.listenerFor(clientId);
+  private TokenFetchListener tokenFetchListener(String clientId, BearerAuthConfig bearerConfig) {
+    var fetchMeters = tokenFetchMetersProvider.getIfAvailable();
+    var fetches = fetchMeters == null
+        ? TokenFetchListener.noop() : fetchMeters.listenerFor(clientId);
+    var clientMeters = clientMetersProvider.getIfAvailable();
+    return clientMeters == null
+        ? fetches : clientMeters.tokenFetches(clientId, bearerConfig, fetches);
   }
 
   private void registerIfAbsent(String beanName, Object bean) {

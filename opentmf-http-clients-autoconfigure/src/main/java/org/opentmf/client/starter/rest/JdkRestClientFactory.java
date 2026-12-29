@@ -11,7 +11,9 @@ import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.resilience.ResilienceRegistries;
 import org.opentmf.client.rest.service.api.OutboundInterceptorContribution;
 import org.opentmf.client.rest.util.GzipClientHttpRequestInterceptor;
+import org.opentmf.client.starter.ClientMeters;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
@@ -23,12 +25,28 @@ import org.springframework.http.client.ClientHttpRequestInterceptor;
 @Slf4j
 public class JdkRestClientFactory extends AbstractRestClientFactory {
 
+  /**
+   * With the meters of the clients it builds.
+   *
+   * @since 3.1.0
+   */
+  @Autowired
+  public JdkRestClientFactory(ObjectProvider<RestLogbookSupport> logbookSupportProvider,
+      ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
+      ObjectProvider<ObservationRegistry> observationRegistryProvider,
+      ObjectProvider<OutboundInterceptorContribution> contributionsProvider,
+      ObjectProvider<ClientMeters> clientMetersProvider) {
+    super(logbookSupportProvider, resilienceRegistriesProvider, observationRegistryProvider,
+        contributionsProvider, clientMetersProvider.getIfAvailable());
+  }
+
+  /** Without meters. */
   public JdkRestClientFactory(ObjectProvider<RestLogbookSupport> logbookSupportProvider,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
       ObjectProvider<ObservationRegistry> observationRegistryProvider,
       ObjectProvider<OutboundInterceptorContribution> contributionsProvider) {
     super(logbookSupportProvider, resilienceRegistriesProvider, observationRegistryProvider,
-        contributionsProvider);
+        contributionsProvider, null);
   }
 
   @Override
@@ -60,7 +78,9 @@ public class JdkRestClientFactory extends AbstractRestClientFactory {
       }
       addFixedHeadersInterceptor(interceptors, properties);
       addLogbookInterceptor(interceptors, properties);
-      return pipelineOf(requestFactory, interceptors, properties);
+      var pipeline = pipelineOf(clientId, requestFactory, interceptors, properties);
+      showCertificateExpiry(clientId, properties);
+      return pipeline;
     } catch (Exception e) {
       throw new IllegalArgumentException("Failed to create JDK RestClient for " + clientId, e);
     }

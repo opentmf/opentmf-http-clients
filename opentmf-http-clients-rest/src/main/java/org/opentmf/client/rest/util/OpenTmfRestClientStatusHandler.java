@@ -7,6 +7,7 @@ import org.opentmf.client.common.exception.OpenTmfClientNotFoundException;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.model.PeerTextInMessage;
+import org.opentmf.client.common.observe.RetryListener;
 import org.opentmf.client.common.util.ErrorBodyExtractor;
 import org.opentmf.client.common.util.HttpClientUtil;
 import org.springframework.http.HttpStatus;
@@ -47,7 +48,7 @@ public final class OpenTmfRestClientStatusHandler {
   public static RestClient.ResponseSpec.ErrorHandler errorHandler(
       @Nullable PeerTextInMessage peerText) {
     return (request, response) -> handleError(response, peerText,
-        ErrorBodyExtractor.MAX_BODY_LENGTH);
+        ErrorBodyExtractor.MAX_BODY_LENGTH, null);
   }
 
   /**
@@ -57,13 +58,26 @@ public final class OpenTmfRestClientStatusHandler {
    * @throws IllegalArgumentException when the cap length is outside its bounds
    */
   public static RestClient.ResponseSpec.ErrorHandler errorHandler(ClientProperties properties) {
+    return errorHandler(properties, null);
+  }
+
+  /**
+   * As {@link #errorHandler(ClientProperties)}, attaching the client's {@code retryListener} to
+   * every failure, so a retry of the failed call is reported on this client.
+   *
+   * @throws IllegalArgumentException when the cap length is outside its bounds
+   * @since 3.1.0
+   */
+  public static RestClient.ResponseSpec.ErrorHandler errorHandler(ClientProperties properties,
+      @Nullable RetryListener retryListener) {
     var peerText = properties.getPeerTextInMessage();
     int capLength = ErrorBodyExtractor.requireCapLength(properties.getPeerTextCapLength());
-    return (request, response) -> handleError(response, peerText, capLength);
+    return (request, response) -> handleError(response, peerText, capLength, retryListener);
   }
 
   private static void handleError(ClientHttpResponse response,
-      @Nullable PeerTextInMessage peerText, int capLength) throws IOException {
+      @Nullable PeerTextInMessage peerText, int capLength,
+      @Nullable RetryListener retryListener) throws IOException {
     var status = response.getStatusCode();
     var headers = response.getHeaders();
     byte[] body = response.getBody().readAllBytes();
@@ -77,6 +91,7 @@ public final class OpenTmfRestClientStatusHandler {
         ? new OpenTmfClientNotFoundException(status, message, rawBody)
         : new OpenTmfClientResponseException(status, message, rawBody);
     ex.setResponseDetails(headers, HttpClientUtil.retryAfterFor(status, headers));
+    ex.attachRetryListener(retryListener);
     throw ex;
   }
 }

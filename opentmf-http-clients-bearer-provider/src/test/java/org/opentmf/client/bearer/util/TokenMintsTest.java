@@ -2,17 +2,22 @@ package org.opentmf.client.bearer.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -28,7 +33,12 @@ import org.opentmf.client.bearer.exception.BearerTokenResponseException;
 import org.opentmf.client.bearer.exception.BearerTokenResponseException.Reason;
 import org.opentmf.client.bearer.exception.BearerTokenTransportException;
 import org.opentmf.client.bearer.model.TokenEntry;
+import org.opentmf.client.bearer.observe.RecordingTokenFetchListener;
+import org.opentmf.client.bearer.observe.TokenFetchListener.Memory;
+import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.FailureCause;
+import org.opentmf.client.common.util.HttpClientUtil;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -492,6 +502,140 @@ class TokenMintsTest {
       "429, false", "500, false", "503, false"})
   void isRefusal_byStatus(int status, boolean refusal) {
     assertThat(TokenMints.isRefusal(status(status, null))).isEqualTo(refusal);
+  }
+
+  // ---- a request made while a mint's callers get their answer is not one of them
+
+  /** A retry without a wait: its request runs inside the callback of the failed one. */
+  @Test
+  void getAsync_aRequestFromTheCallbackOfAFailedMint_mintsAnew() throws Exception {
+    var failing = new CompletableFuture<TokenEntry>();
+    var retried = mints.getAsync(KEY, () -> failing).exceptionallyCompose(
+        failure -> mints.getAsync(KEY, () -> CompletableFuture.completedFuture(entry("t2"))));
+
+    failing.completeExceptionally(status(503, null));
+
+    assertThat(retried.get(5, TimeUnit.SECONDS)).isEqualTo(entry("t2"));
+  }
+
+  @Test
+  void get_aRequestFromTheCallbackOfAFailedMint_mintsAnew() throws Exception {
+    var retried = new AtomicReference<CompletableFuture<TokenEntry>>();
+
+    assertThatThrownBy(() -> mints.get(KEY, () -> {
+      retried.set(mints.getAsync(KEY, () -> CompletableFuture.failedFuture(
+          new AssertionError("joins the mint in flight"))).exceptionallyCompose(
+          failure -> mints.getAsync(KEY,
+              () -> CompletableFuture.completedFuture(entry("t2")))));
+      throw status(503, null);
+    })).isInstanceOf(BearerTokenException.class);
+
+    assertThat(retried.get().get(5, TimeUnit.SECONDS)).isEqualTo(entry("t2"));
+  }
+
+  @Test
+  void memory_aRequestFromTheCallbackOfTheFailedMint_isAnsweredByTheMemory() {
+    var events = new RecordingTokenFetchListener();
+    var both = new TokenMints(cache, MEMORY, REFUSAL, MAX_RETRY_AFTER, now::get, events);
+    var failing = new CompletableFuture<TokenEntry>();
+    var retried = both.getAsync(KEY, () -> failing).exceptionallyCompose(
+        failure -> both.getAsync(KEY, () -> CompletableFuture.completedFuture(entry("t2"))));
+
+    failing.completeExceptionally(status(503, null));
+
+    assertThat(failureOf(retried)).isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).containsExactly(Memory.FAILURE);
+  }
+
+  // ---- what the listener is told
+
+  @Test
+  void aRequestFailedFromAMemory_isReported_theMintThatFailedIsNot() {
+    var events = new RecordingTokenFetchListener();
+    var both = new TokenMints(cache, MEMORY, REFUSAL, MAX_RETRY_AFTER, now::get, events);
+
+    assertThatThrownBy(() -> both.get("busy", () -> {
+      throw status(503, null);
+    })).isInstanceOf(BearerTokenException.class);
+    assertThatThrownBy(() -> both.get("refused", () -> {
+      throw status(401, null);
+    })).isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).isEmpty();
+
+    assertThatThrownBy(() -> both.get("busy", () -> entry("no mint")))
+        .isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).containsExactly(Memory.FAILURE);
+
+    assertThat(failureOf(both.getAsync("refused", () -> {
+      throw new AssertionError("no mint");
+    }))).isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).containsExactly(Memory.FAILURE, Memory.REFUSAL);
+  }
+
+  @Test
+  void callersSharingAFailedMint_areNotReported() {
+    var events = new RecordingTokenFetchListener();
+    var shared = new TokenMints(cache, MEMORY, REFUSAL, MAX_RETRY_AFTER, now::get, events);
+    var minting = new CompletableFuture<TokenEntry>();
+
+    var first = shared.getAsync(KEY, () -> minting);
+    var second = shared.getAsync(KEY, () -> minting);
+    minting.completeExceptionally(status(503, null));
+
+    assertThat(failureOf(first)).isInstanceOf(BearerTokenException.class);
+    assertThat(failureOf(second)).isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).isEmpty();
+  }
+
+  /** A caller that joins a claim which a memory then fails is one more suppressed request. */
+  @Test
+  void manyCallersAtOnce_areReportedOnceEach_whoeverHoldsTheClaim() throws Exception {
+    int callers = 16;
+    int rounds = 200;
+    var events = new RecordingTokenFetchListener();
+    var crowded = new TokenMints(cache, MEMORY, null, MAX_RETRY_AFTER, now::get, events);
+    assertThatThrownBy(() -> crowded.get(KEY, () -> {
+      throw status(503, null);
+    })).isInstanceOf(BearerTokenException.class);
+    var failed = new AtomicInteger();
+    var pool = Executors.newFixedThreadPool(callers);
+    try {
+      var start = new CyclicBarrier(callers);
+      var done = new ArrayList<Future<?>>();
+      for (int i = 0; i < callers; i++) {
+        boolean async = i % 2 == 0;
+        done.add(pool.submit(() -> {
+          for (int round = 0; round < rounds; round++) {
+            start.await();
+            var failure = async
+                ? failureOf(crowded.getAsync(KEY, () -> new CompletableFuture<>()))
+                : catchThrowable(() -> crowded.get(KEY, () -> entry("no mint")));
+            assertThat(failure).isExactlyInstanceOf(BearerTokenException.class);
+            failed.incrementAndGet();
+          }
+          return null;
+        }));
+      }
+      for (var caller : done) {
+        caller.get(30, TimeUnit.SECONDS);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+
+    assertThat(failed).hasValue(callers * rounds);
+    assertThat(events.suppressed()).hasSize(callers * rounds).containsOnly(Memory.FAILURE);
+  }
+
+  @Test
+  void aCallersCopyOfAFailure_isStillReportedWhenRetried() {
+    var events = new RecordingTokenFetchListener();
+    var failure = TokenStatusFailures.toTokenFailure(TOKEN_URL,
+        new OpenTmfClientResponseException(HttpStatus.SERVICE_UNAVAILABLE), events);
+
+    HttpClientUtil.reportRetry(TokenMints.forCaller(failure));
+
+    assertThat(events.retries()).containsExactly(FailureCause.UNAVAILABLE);
   }
 
   // ---- a copy per caller

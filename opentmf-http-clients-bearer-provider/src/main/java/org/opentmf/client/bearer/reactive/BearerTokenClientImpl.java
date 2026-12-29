@@ -12,11 +12,13 @@ import org.opentmf.client.bearer.exception.BearerTokenTransportException;
 import org.opentmf.client.bearer.observe.TokenFetchListener;
 import org.opentmf.client.bearer.observe.TokenFetchListener.Outcome;
 import org.opentmf.client.bearer.util.BearerTokenUtil;
+import org.opentmf.client.bearer.util.TokenFailureCauses;
 import org.opentmf.client.bearer.util.TokenStatusFailures;
 import org.opentmf.client.bearer.util.TransportFailures;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.BearerAuthConfig;
 import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.FailureCause;
 import org.opentmf.client.common.util.HttpClientUtil;
 import org.opentmf.client.common.util.TokenCallProperties;
 import org.opentmf.client.common.util.TokenUrls;
@@ -63,7 +65,7 @@ public class BearerTokenClientImpl implements BearerTokenClient {
     this.properties = TokenCallProperties.of(properties);
     this.bearerConfig = bearerConfig;
     this.webClient = webClient;
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
   }
 
   @Override
@@ -79,10 +81,13 @@ public class BearerTokenClientImpl implements BearerTokenClient {
           .doOnSubscribe(s -> attempts.incrementAndGet())
           .retryWhen(Retry.max(1)
               .filter(BearerTokenClientImpl::isTransportFailure)
-              .doBeforeRetry(signal -> log.warn(
-                  "Bearer token fetch from {} failed at the transport level ({}); retrying once",
-                  shownUrl,
-                  TokenUrls.scrubbed(TransportFailures.describeChain(signal.failure()), tokenUrl)))
+              .doBeforeRetry(signal -> {
+                log.warn(
+                    "Bearer token fetch from {} failed at the transport level ({}); retrying once",
+                    shownUrl, TokenUrls.scrubbed(
+                        TransportFailures.describeChain(signal.failure()), tokenUrl));
+                listener.onTokenRetry(shownUrl, FailureCause.TRANSPORT);
+              })
               .onRetryExhaustedThrow((spec, signal) -> new BearerTokenTransportException(
                   tokenUrl, (int) signal.totalRetries() + 1, signal.failure())))
           .retryWhen(WebClientUtil.retry(properties.getNumRetries(),
@@ -93,7 +98,10 @@ public class BearerTokenClientImpl implements BearerTokenClient {
                 scope, attempts.get(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             listener.onTokenFetch(shownUrl, attempts.get() == 1 ? Outcome.OK : Outcome.RETRIED);
           })
-          .doOnError(e -> listener.onTokenFetch(shownUrl, Outcome.FAILED));
+          .doOnError(e -> {
+            listener.onTokenFetch(shownUrl, Outcome.FAILED);
+            listener.onTokenFetchFailed(shownUrl, TokenFailureCauses.of(e));
+          });
     });
   }
 
@@ -124,7 +132,7 @@ public class BearerTokenClientImpl implements BearerTokenClient {
             answer.getBody(), bearerConfig.getTokenField()))
         // the library's WebClient: its error filter raised the status first
         .onErrorMap(OpenTmfClientResponseException.class,
-            e -> TokenStatusFailures.toTokenFailure(url, e));
+            e -> TokenStatusFailures.toTokenFailure(url, e, listener));
   }
 
   private static Mono<Throwable> tokenStatusFailure(URI url, ClientResponse clientResponse) {

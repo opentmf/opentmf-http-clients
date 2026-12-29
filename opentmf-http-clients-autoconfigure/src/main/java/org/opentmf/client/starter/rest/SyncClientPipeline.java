@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.RetryListener;
 import org.opentmf.client.rest.util.OpenTmfRestClientStatusHandler;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.ClientHttpRequestFactory;
@@ -40,13 +41,14 @@ public final class SyncClientPipeline {
    */
   SyncClientPipeline(ClientHttpRequestFactory requestFactory,
       List<ClientHttpRequestInterceptor> interceptors,
-      @Nullable ObservationRegistry observationRegistry, ClientProperties properties) {
+      @Nullable ObservationRegistry observationRegistry, ClientProperties properties,
+      @Nullable RetryListener retryListener) {
     this.requestFactory = requestFactory;
     this.interceptors = List.copyOf(interceptors);
     this.observationRegistry = observationRegistry;
     this.properties = properties;
     this.restClient = buildRestClient(
-        OpenTmfRestClientStatusHandler.errorHandler(properties));
+        OpenTmfRestClientStatusHandler.errorHandler(properties, retryListener));
   }
 
   /**

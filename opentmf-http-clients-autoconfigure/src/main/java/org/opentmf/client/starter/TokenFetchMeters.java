@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.opentmf.client.bearer.observe.TokenFetchListener;
 import org.opentmf.client.bearer.observe.TokenFetchListener.Outcome;
 
@@ -14,6 +15,7 @@ import org.opentmf.client.bearer.observe.TokenFetchListener.Outcome;
  * {@code opentmf_client_token_fetch_total}). One increment per mint; cache hits never reach the
  * token endpoint and are not counted.
  */
+@Slf4j
 public class TokenFetchMeters {
 
   public static final String METER_NAME = "opentmf.client.token.fetch";
@@ -24,8 +26,20 @@ public class TokenFetchMeters {
     this.meterRegistry = meterRegistry;
   }
 
-  /** A listener whose increments carry the given client id in the {@code client} tag. */
+  /**
+   * A listener whose increments carry the given client id in the {@code client} tag. When the
+   * registry refuses the counters, the client is built without them.
+   */
   public TokenFetchListener listenerFor(String clientId) {
+    try {
+      return countingListener(clientId);
+    } catch (RuntimeException e) {
+      log.warn("Client '{}' is built without its {} counters", clientId, METER_NAME, e);
+      return TokenFetchListener.noop();
+    }
+  }
+
+  private TokenFetchListener countingListener(String clientId) {
     Map<Outcome, Counter> counters = new EnumMap<>(Outcome.class);
     for (Outcome outcome : Outcome.values()) {
       counters.put(outcome, Counter.builder(METER_NAME)

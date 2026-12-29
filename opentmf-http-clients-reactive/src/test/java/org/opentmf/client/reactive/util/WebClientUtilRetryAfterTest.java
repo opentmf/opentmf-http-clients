@@ -2,11 +2,20 @@ package org.opentmf.client.reactive.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URI;
 import java.time.Duration;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
+import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.RetryListener;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.reactive.function.client.ClientRequest;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -113,5 +122,56 @@ class WebClientUtilRetryAfterTest {
     // Public API shape: callers may declare the variable, so the type must not narrow to Retry.
     assertThat(WebClientUtil.retry(1, Duration.ofMillis(1), 0.0d, Duration.ofSeconds(30)))
         .isNotNull();
+  }
+
+  @Test
+  void everyRetryIsReported_rightBeforeTheNextAttempt() {
+    var events = new CopyOnWriteArrayList<String>();
+    Mono<String> alwaysBusy = Mono.<String>defer(() -> {
+          events.add("attempt");
+          var busy = unavailable(null);
+          busy.attachRetryListener(failure -> events.add("retry"));
+          return Mono.error(busy);
+        })
+        .retryWhen(WebClientUtil.retry(2, Duration.ofMillis(1)));
+
+    StepVerifier.create(alwaysBusy)
+        .expectError(OpenTmfClientResponseException.class)
+        .verify(Duration.ofSeconds(5));
+
+    assertThat(events).containsExactly("attempt", "retry", "attempt", "retry", "attempt");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {404, 503})
+  void theErrorFilter_attachesTheClientsRetryListener(int status) {
+    RetryListener listener = failure -> { };
+    var filter = WebClientConfigUtil.errorWrappingFilter(new ClientProperties(), listener);
+    var request = ClientRequest.create(HttpMethod.GET, URI.create("http://peer/x")).build();
+    var answer = ClientResponse.create(HttpStatus.valueOf(status)).build();
+
+    StepVerifier.create(filter.filter(request, r -> Mono.just(answer)))
+        .expectErrorSatisfies(failure -> assertThat(
+            ((OpenTmfClientResponseException) failure).attachedRetryListener())
+            .isSameAs(listener))
+        .verify(Duration.ofSeconds(5));
+  }
+
+  @Test
+  void theRetryGoesOn_whenTheRetryListenerThrows() {
+    var calls = new AtomicInteger();
+    Mono<String> busyOnce = Mono.defer(() -> {
+          if (calls.incrementAndGet() > 1) {
+            return Mono.just("ok");
+          }
+          var busy = unavailable(null);
+          busy.attachRetryListener(failure -> {
+            throw new IllegalStateException("broken listener");
+          });
+          return Mono.<String>error(busy);
+        })
+        .retryWhen(WebClientUtil.retry(1, Duration.ofMillis(1)));
+
+    StepVerifier.create(busyOnce).expectNext("ok").expectComplete().verify(Duration.ofSeconds(5));
   }
 }

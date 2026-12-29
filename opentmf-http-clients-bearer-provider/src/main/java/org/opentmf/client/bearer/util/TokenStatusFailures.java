@@ -6,7 +6,10 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.opentmf.client.bearer.exception.BearerTokenException;
 import org.opentmf.client.bearer.exception.BearerTokenResponseException;
+import org.opentmf.client.bearer.observe.TokenFetchListener;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
+import org.opentmf.client.common.observe.FailureCause;
+import org.opentmf.client.common.util.TokenUrls;
 import org.opentmf.commons.util.JacksonUtil;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -49,6 +52,21 @@ public final class TokenStatusFailures {
     }
     return of(tokenUrl, failure.getStatusCode(), failure.getHeaders(), failure.getRetryAfter(),
         failure.getResponseBody());
+  }
+
+  /**
+   * As {@link #toTokenFailure(URI, OpenTmfClientResponseException)}; a retry of the failed token
+   * call is reported to {@code listener}, not on the client's own calls.
+   *
+   * @since 3.1.0
+   */
+  public static OpenTmfClientResponseException toTokenFailure(URI tokenUrl,
+      OpenTmfClientResponseException failure, TokenFetchListener listener) {
+    var tokenFailure = toTokenFailure(tokenUrl, failure);
+    var shownUrl = TokenUrls.shown(tokenUrl);
+    tokenFailure.attachRetryListener(retried ->
+        listener.onTokenRetry(shownUrl, FailureCause.ofStatus(retried.getStatusCode())));
+    return tokenFailure;
   }
 
   /**

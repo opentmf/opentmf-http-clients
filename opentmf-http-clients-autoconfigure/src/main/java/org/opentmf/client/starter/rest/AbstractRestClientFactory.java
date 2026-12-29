@@ -19,6 +19,7 @@ import org.opentmf.client.rest.resilience.ResilienceClientHttpRequestInterceptor
 import org.opentmf.client.rest.service.api.OutboundInterceptorContribution;
 import org.opentmf.client.rest.service.api.RestClientFactory;
 import org.opentmf.client.rest.util.FixedHeadersClientHttpRequestInterceptor;
+import org.opentmf.client.starter.ClientMeters;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
@@ -39,15 +40,18 @@ abstract class AbstractRestClientFactory implements RestClientFactory {
   private final ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider;
   private final @Nullable ObservationRegistry observationRegistry;
   private final ObjectProvider<OutboundInterceptorContribution> contributionsProvider;
+  private final @Nullable ClientMeters clientMeters;
 
   protected AbstractRestClientFactory(ObjectProvider<RestLogbookSupport> logbookSupportProvider,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
       ObjectProvider<ObservationRegistry> observationRegistryProvider,
-      ObjectProvider<OutboundInterceptorContribution> contributionsProvider) {
+      ObjectProvider<OutboundInterceptorContribution> contributionsProvider,
+      @Nullable ClientMeters clientMeters) {
     this.logbookSupport = logbookSupportProvider.getIfAvailable();
     this.resilienceRegistriesProvider = resilienceRegistriesProvider;
     this.observationRegistry = observationRegistryProvider.getIfAvailable();
     this.contributionsProvider = contributionsProvider;
+    this.clientMeters = clientMeters;
   }
 
   /**
@@ -64,11 +68,20 @@ abstract class AbstractRestClientFactory implements RestClientFactory {
    * {@link ObservationRegistry} makes outbound calls participate in Micrometer observation: when
    * the consumer runs Micrometer-tracing, its propagating handler then emits W3C trace context
    * ({@code traceparent}) on every outbound request; without a tracer the observation is a
-   * no-op, and without a registry bean the clients keep their default no-op registry.
+   * no-op, and without a registry bean the clients keep their default no-op registry. Retries of
+   * the client's failed calls are counted when the application has {@link ClientMeters}.
    */
-  SyncClientPipeline pipelineOf(ClientHttpRequestFactory requestFactory,
+  SyncClientPipeline pipelineOf(String clientId, ClientHttpRequestFactory requestFactory,
       List<ClientHttpRequestInterceptor> interceptors, ClientProperties properties) {
-    return new SyncClientPipeline(requestFactory, interceptors, observationRegistry, properties);
+    return new SyncClientPipeline(requestFactory, interceptors, observationRegistry, properties,
+        clientMeters == null ? null : clientMeters.apiRetries(clientId));
+  }
+
+  /** Shows when the client's certificates expire; to be called once per built client. */
+  void showCertificateExpiry(String clientId, ClientProperties properties) {
+    if (clientMeters != null) {
+      clientMeters.certificateExpiry(clientId, properties);
+    }
   }
 
   @Override

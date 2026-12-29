@@ -3,6 +3,7 @@ package org.opentmf.client.rest.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -12,7 +13,11 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
+import org.opentmf.client.common.model.ClientProperties;
+import org.opentmf.client.common.observe.RetryListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatus;
@@ -137,5 +142,19 @@ class ErrorHandlerResponseDetailsTest {
         .isInstanceOf(OpenTmfClientResponseException.class)
         .satisfies(t -> assertThat(((OpenTmfClientResponseException) t).getStatusCode())
             .isEqualTo(HttpStatus.BAD_GATEWAY));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {404, 503})
+  void statusHandler_attachesTheClientsRetryListener(int status) throws IOException {
+    RetryListener listener = failure -> { };
+    var request = mock(HttpRequest.class);
+    var answer = response(HttpStatusCode.valueOf(status), new HttpHeaders(), new byte[0]);
+    var handler = OpenTmfRestClientStatusHandler.errorHandler(new ClientProperties(), listener);
+
+    var failure = catchThrowableOfType(OpenTmfClientResponseException.class,
+        () -> handler.handle(request, answer));
+
+    assertThat(failure.attachedRetryListener()).isSameAs(listener);
   }
 }

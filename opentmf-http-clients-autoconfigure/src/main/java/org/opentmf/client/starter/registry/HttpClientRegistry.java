@@ -18,6 +18,7 @@ import org.opentmf.client.reactive.service.api.TokenService;
 import org.opentmf.client.reactive.util.WebClientConfigUtil;
 import org.opentmf.client.rest.service.api.SyncTokenService;
 import org.opentmf.client.starter.ApachePoolMeters;
+import org.opentmf.client.starter.ClientMeters;
 import org.opentmf.client.starter.reactive.ReactiveClientRegistrar;
 import org.opentmf.client.starter.rest.RestClientRegistrar;
 import org.springframework.beans.factory.DisposableBean;
@@ -66,6 +67,7 @@ public class HttpClientRegistry implements DisposableBean {
   private final @Nullable ReactiveClientRegistrar reactiveRegistrar;
   private final ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider;
   private final ObjectProvider<ApachePoolMeters> poolMetersProvider;
+  private final @Nullable ObjectProvider<ClientMeters> clientMetersProvider;
   private final Duration closeGracePeriod;
   private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
   private final Set<RetiringClient> retiring = ConcurrentHashMap.newKeySet();
@@ -75,15 +77,30 @@ public class HttpClientRegistry implements DisposableBean {
     return thread;
   });
 
+  /** Without the {@link ClientMeters}: evicting a client leaves those registered. */
   public HttpClientRegistry(@Nullable RestClientRegistrar restRegistrar,
       @Nullable ReactiveClientRegistrar reactiveRegistrar,
       ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
       ObjectProvider<ApachePoolMeters> poolMetersProvider,
       Duration closeGracePeriod) {
+    this(restRegistrar, reactiveRegistrar, resilienceRegistriesProvider, poolMetersProvider, null,
+        closeGracePeriod);
+  }
+
+  /**
+   * @since 3.1.0
+   */
+  public HttpClientRegistry(@Nullable RestClientRegistrar restRegistrar,
+      @Nullable ReactiveClientRegistrar reactiveRegistrar,
+      ObjectProvider<ResilienceRegistries> resilienceRegistriesProvider,
+      ObjectProvider<ApachePoolMeters> poolMetersProvider,
+      @Nullable ObjectProvider<ClientMeters> clientMetersProvider,
+      Duration closeGracePeriod) {
     this.restRegistrar = restRegistrar;
     this.reactiveRegistrar = reactiveRegistrar;
     this.resilienceRegistriesProvider = resilienceRegistriesProvider;
     this.poolMetersProvider = poolMetersProvider;
+    this.clientMetersProvider = clientMetersProvider;
     this.closeGracePeriod = closeGracePeriod;
   }
 
@@ -149,8 +166,9 @@ public class HttpClientRegistry implements DisposableBean {
   }
 
   /**
-   * Removes the client registered under {@code name}: its pool gauges disappear immediately,
-   * its resilience instances are reset, and the client itself closes after the grace period.
+   * Removes the client registered under {@code name}: its pool meters and its
+   * {@link ClientMeters} disappear immediately, its resilience instances are reset, and the
+   * client itself closes after the grace period.
    *
    * @return true when a client was registered under the name
    */
@@ -162,6 +180,10 @@ public class HttpClientRegistry implements DisposableBean {
     var poolMeters = poolMetersProvider.getIfAvailable();
     if (poolMeters != null) {
       poolMeters.deregister(name);
+    }
+    var clientMeters = clientMetersProvider == null ? null : clientMetersProvider.getIfAvailable();
+    if (clientMeters != null) {
+      clientMeters.deregister(name);
     }
     resetResilience(name);
     scheduleClose(name, entry);

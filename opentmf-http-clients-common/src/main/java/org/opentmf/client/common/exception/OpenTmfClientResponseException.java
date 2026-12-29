@@ -3,10 +3,12 @@ package org.opentmf.client.common.exception;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.AccessLevel;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
+import org.opentmf.client.common.observe.RetryListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 
@@ -30,6 +32,15 @@ public class OpenTmfClientResponseException extends RuntimeException {
    */
   @Getter(AccessLevel.NONE)
   private final AtomicReference<ResponseDetails> responseDetails = new AtomicReference<>();
+
+  /**
+   * Told when the failed call is retried. Never serialised, so the reference itself is
+   * {@code null} in an exception that was read from a stream, whatever this initialiser says: a
+   * retry of such a failure is reported to nobody.
+   */
+  @Getter(AccessLevel.NONE)
+  private final transient @Nullable AtomicReference<RetryListener> retryListener =
+      new AtomicReference<>();
 
   /**
    * Headers and parsed {@code Retry-After} as captured at the moment of the error — the only
@@ -107,5 +118,26 @@ public class OpenTmfClientResponseException extends RuntimeException {
         ? null
         : HttpHeaders.readOnlyHttpHeaders(HttpHeaders.copyOf(headers));
     responseDetails.set(new ResponseDetails(copied, retryAfter));
+  }
+
+  /**
+   * Attaches the listener of the client whose call failed. It is neither serialised nor part of
+   * the message or of {@link #toString()}.
+   *
+   * @param listener told of every retry of this failure, or {@code null} for nobody
+   * @since 3.1.0
+   */
+  public final void attachRetryListener(@Nullable RetryListener listener) {
+    Optional.ofNullable(retryListener).ifPresent(reference -> reference.set(listener));
+  }
+
+  /**
+   * The listener of the client whose call failed, or {@code null} without one. Not named as a
+   * getter, so a JSON view of the exception does not show it.
+   *
+   * @since 3.1.0
+   */
+  public final @Nullable RetryListener attachedRetryListener() {
+    return Optional.ofNullable(retryListener).map(AtomicReference::get).orElse(null);
   }
 }
