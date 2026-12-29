@@ -34,6 +34,9 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
 - README: how a `netty` client's wait for a connection is read from Reactor Netty's own timer.
 
 ### Fixed
+- A token request made at the moment a failed token fetch ends, for example by a retry without a
+  wait, makes its own call, or is answered from `failure-memory` or `refusal-memory`. It got the
+  failure of the ended fetch again, so such a retry never reached the token endpoint.
 - A `TokenFetchListener` that throws no longer fails the token call it is told about, and a
   `MeterRegistry` that refuses `opentmf.client.token.fetch` or the `opentmf.client.pool.*` gauges
   no longer stops a client from being built. Both are logged as a `WARN`.

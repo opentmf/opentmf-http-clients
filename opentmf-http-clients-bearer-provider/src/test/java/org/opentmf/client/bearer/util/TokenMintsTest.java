@@ -504,6 +504,49 @@ class TokenMintsTest {
     assertThat(TokenMints.isRefusal(status(status, null))).isEqualTo(refusal);
   }
 
+  // ---- a request made while a mint's callers get their answer is not one of them
+
+  /** A retry without a wait: its request runs inside the callback of the failed one. */
+  @Test
+  void getAsync_aRequestFromTheCallbackOfAFailedMint_mintsAnew() throws Exception {
+    var failing = new CompletableFuture<TokenEntry>();
+    var retried = mints.getAsync(KEY, () -> failing).exceptionallyCompose(
+        failure -> mints.getAsync(KEY, () -> CompletableFuture.completedFuture(entry("t2"))));
+
+    failing.completeExceptionally(status(503, null));
+
+    assertThat(retried.get(5, TimeUnit.SECONDS)).isEqualTo(entry("t2"));
+  }
+
+  @Test
+  void get_aRequestFromTheCallbackOfAFailedMint_mintsAnew() throws Exception {
+    var retried = new AtomicReference<CompletableFuture<TokenEntry>>();
+
+    assertThatThrownBy(() -> mints.get(KEY, () -> {
+      retried.set(mints.getAsync(KEY, () -> CompletableFuture.failedFuture(
+          new AssertionError("joins the mint in flight"))).exceptionallyCompose(
+          failure -> mints.getAsync(KEY,
+              () -> CompletableFuture.completedFuture(entry("t2")))));
+      throw status(503, null);
+    })).isInstanceOf(BearerTokenException.class);
+
+    assertThat(retried.get().get(5, TimeUnit.SECONDS)).isEqualTo(entry("t2"));
+  }
+
+  @Test
+  void memory_aRequestFromTheCallbackOfTheFailedMint_isAnsweredByTheMemory() {
+    var events = new RecordingTokenFetchListener();
+    var both = new TokenMints(cache, MEMORY, REFUSAL, MAX_RETRY_AFTER, now::get, events);
+    var failing = new CompletableFuture<TokenEntry>();
+    var retried = both.getAsync(KEY, () -> failing).exceptionallyCompose(
+        failure -> both.getAsync(KEY, () -> CompletableFuture.completedFuture(entry("t2"))));
+
+    failing.completeExceptionally(status(503, null));
+
+    assertThat(failureOf(retried)).isInstanceOf(BearerTokenException.class);
+    assertThat(events.suppressed()).containsExactly(Memory.FAILURE);
+  }
+
   // ---- what the listener is told
 
   @Test

@@ -130,17 +130,17 @@ public final class TokenMints {
       if (entry == null) {
         entry = mintAndCache(key, mint);
       }
-      mine.complete(entry);
+      settle(key, mine, entry, null);
       return entry;
     } catch (Suppressed e) {
-      mine.completeExceptionally(e);
+      settle(key, mine, null, e);
       throw asRuntime(delivered(e));
     } catch (RuntimeException e) {
-      mine.completeExceptionally(e);
+      settle(key, mine, null, e);
       throw e;
     } finally {
-      inFlight.remove(key, mine);
       // an Error: the callers waiting for this mint fail instead of waiting for ever
+      inFlight.remove(key, mine);
       mine.cancel(false);
     }
   }
@@ -217,14 +217,20 @@ public final class TokenMints {
         : failure;
   }
 
+  /**
+   * Ends the claim of the key and answers its callers. The key is released first: completing the
+   * claim runs the callers' callbacks, and a request that one of them makes, a retry without a
+   * wait for example, comes after this mint. It finds the cached token or the remembered failure,
+   * which are in place by now, or mints anew.
+   */
   private void settle(String key, CompletableFuture<TokenEntry> mine, @Nullable TokenEntry entry,
       @Nullable Throwable failure) {
+    inFlight.remove(key, mine);
     if (failure == null) {
       mine.complete(entry);
     } else {
       mine.completeExceptionally(failure);
     }
-    inFlight.remove(key, mine);
   }
 
   private TokenEntry mintAndCache(String key, Supplier<TokenEntry> mint) {
