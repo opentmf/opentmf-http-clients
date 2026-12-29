@@ -3,7 +3,9 @@ package org.opentmf.client.starter;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.TimeGauge;
+import io.micrometer.core.instrument.noop.NoopCounter;
 import java.io.IOException;
 import java.net.URI;
 import java.security.GeneralSecurityException;
@@ -41,6 +43,9 @@ import org.opentmf.client.common.observe.RetryListener;
  * built, so it is there at zero before the first event. {@link #deregister(String)} removes them
  * (dynamic client evict).</p>
  *
+ * <p>A meter never decides about a client: one that cannot be registered or read is logged and
+ * left out, and the client is built without it.</p>
+ *
  * @since 3.1.0
  */
 @Slf4j
@@ -54,6 +59,8 @@ public class ClientMeters {
 
   private static final String CLIENT = "client";
   private static final String CAUSE = "cause";
+  private static final Counter UNREGISTERED = new NoopCounter(
+      new Meter.Id("unregistered", Tags.empty(), null, null, Meter.Type.COUNTER));
   private static final Set<FailureCause> API_RETRY_CAUSES =
       Set.of(FailureCause.THROTTLED, FailureCause.UNAVAILABLE);
   private static final Set<FailureCause> TOKEN_RETRY_CAUSES =
@@ -97,9 +104,9 @@ public class ClientMeters {
       certificateGauge(clientId, "key", CertificateExpiry.ofKeyStore(certificates.getKeyStore()));
       certificateGauge(clientId, "trust",
           CertificateExpiry.ofTrustStore(certificates.getTrustStore()));
-    } catch (GeneralSecurityException | IOException e) {
-      // the client itself read the same stores, so this is not a broken client
-      log.warn("No {} for client '{}': a certificate store could not be read ({})",
+    } catch (GeneralSecurityException | IOException | RuntimeException e) {
+      // a store that cannot be read or decoded is for the client's own SSL set-up to report
+      log.warn("No {} for client '{}': its certificates could not be shown ({})",
           CERTIFICATE_EXPIRY, clientId, e.getClass().getSimpleName());
     }
   }
@@ -135,10 +142,19 @@ public class ClientMeters {
     return counters;
   }
 
+  /**
+   * The registered counter; one that counts nothing when the registry refuses it, for example
+   * because the application has a meter of another type under the same name.
+   */
   private Counter counter(String clientId, Counter.Builder builder) {
-    var counter = builder.tag(CLIENT, clientId).register(meterRegistry);
-    remember(countersByClient, clientId, counter);
-    return counter;
+    try {
+      var counter = builder.tag(CLIENT, clientId).register(meterRegistry);
+      remember(countersByClient, clientId, counter);
+      return counter;
+    } catch (RuntimeException e) {
+      log.warn("Client '{}' is built without one of its counters", clientId, e);
+      return UNREGISTERED;
+    }
   }
 
   private static void remember(Map<String, Set<Meter.Id>> byClient, String clientId,

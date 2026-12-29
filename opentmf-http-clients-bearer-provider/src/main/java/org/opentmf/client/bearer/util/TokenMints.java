@@ -112,7 +112,7 @@ public final class TokenMints {
     this.refusalMemory = refusalMemory;
     this.maxRetryAfter = maxRetryAfter;
     this.ticker = ticker;
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
   }
 
   /**

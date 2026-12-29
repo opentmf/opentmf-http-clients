@@ -33,6 +33,11 @@ For migration guidance from the predecessor, see the [Migration from opentmf-web
   implementation or lambda stays as it is.
 - README: how a `netty` client's wait for a connection is read from Reactor Netty's own timer.
 
+### Fixed
+- A `TokenFetchListener` that throws no longer fails the token call it is told about, and a
+  `MeterRegistry` that refuses `opentmf.client.token.fetch` or the `opentmf.client.pool.*` gauges
+  no longer stops a client from being built. Both are logged as a `WARN`.
+
 ## [3.0.1] - 2026-12-27
 
 ### Added

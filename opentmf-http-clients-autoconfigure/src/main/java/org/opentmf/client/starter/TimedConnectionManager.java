@@ -6,6 +6,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.client5.http.HttpRoute;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.io.ConnectionEndpoint;
@@ -25,13 +27,19 @@ import org.apache.hc.core5.util.Timeout;
  * <p>It implements every interface of the wrapped manager. {@link ConnPoolControl} is not a
  * formality: {@code HttpClientBuilder.evictIdleConnections} starts its evictor only for a manager
  * that has it, and says nothing otherwise.</p>
+ *
+ * <p>A timer that throws changes no lease: the call gets its connection or the manager's own
+ * failure. The first throw is logged; the others are not, because every call comes through
+ * here.</p>
  */
+@Slf4j
 final class TimedConnectionManager
     implements HttpClientConnectionManager, ConnPoolControl<HttpRoute> {
 
   private final PoolingHttpClientConnectionManager delegate;
   private final Timer leased;
   private final Timer failed;
+  private final AtomicBoolean timerFailureLogged = new AtomicBoolean();
 
   TimedConnectionManager(PoolingHttpClientConnectionManager delegate, Timer leased,
       Timer failed) {
@@ -144,13 +152,23 @@ final class TimedConnectionManager
         timer = leased;
         return endpoint;
       } finally {
-        timer.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+        recordWait(timer, System.nanoTime() - start);
       }
     }
 
     @Override
     public boolean cancel() {
       return request.cancel();
+    }
+
+    private void recordWait(Timer timer, long nanos) {
+      try {
+        timer.record(nanos, TimeUnit.NANOSECONDS);
+      } catch (RuntimeException e) {
+        if (timerFailureLogged.compareAndSet(false, true)) {
+          log.warn("The wait for a pooled connection could not be recorded; the calls go on", e);
+        }
+      }
     }
   }
 }

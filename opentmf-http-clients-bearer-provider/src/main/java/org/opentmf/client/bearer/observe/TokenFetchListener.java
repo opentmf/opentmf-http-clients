@@ -11,7 +11,8 @@ import org.opentmf.client.common.observe.FailureCause;
  * the token endpoint; cache hits are not reported.
  *
  * <p>The other methods report what happens around a mint and do nothing unless overridden, so a
- * listener may stay a lambda.</p>
+ * listener may stay a lambda. A listener only observes: what it throws is logged, and the token
+ * call goes on as without it.</p>
  *
  * <p>Deliberately free of any metrics-library type, so the bearer provider stays usable without
  * Micrometer. The autoconfigure module supplies a Micrometer-backed implementation when a
@@ -84,6 +85,18 @@ public interface TokenFetchListener {
    * @since 3.1.0
    */
   default void onTokenRefused() {
+  }
+
+  /**
+   * The given listener, made safe to call: what it throws is logged and changes neither a token
+   * nor a failure that a caller gets. The library's token clients and services guard the listener
+   * they are given.
+   *
+   * @since 3.1.0
+   */
+  static TokenFetchListener guarded(TokenFetchListener listener) {
+    return listener instanceof GuardedTokenFetchListener
+        ? listener : new GuardedTokenFetchListener(listener);
   }
 
   /** A listener that ignores every notification. */

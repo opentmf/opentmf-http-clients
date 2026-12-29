@@ -18,6 +18,9 @@ import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 @FunctionalInterface
 public interface RetryListener {
 
-  /** The call that failed with {@code failure} is about to be attempted again. */
+  /**
+   * The call that failed with {@code failure} is about to be attempted again. What it throws is
+   * logged and does not stop the retry.
+   */
   void onRetry(OpenTmfClientResponseException failure);
 }

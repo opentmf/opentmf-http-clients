@@ -82,7 +82,7 @@ public class SyncTokenClientImpl {
       Duration maxRetryAfter) {
     this.restClient = restClient;
     this.config = config;
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
     this.numRetries = numRetries;
     this.retryWaitDuration = retryWaitDuration;
     this.maxRetryAfter = maxRetryAfter;

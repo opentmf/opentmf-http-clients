@@ -3,6 +3,11 @@ package org.opentmf.client.starter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.mockserver.model.HttpError.error;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
@@ -12,6 +17,10 @@ import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.config.MeterFilter;
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
+import io.micrometer.core.instrument.distribution.pause.PauseDetector;
+import io.micrometer.core.instrument.noop.NoopCounter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -22,18 +31,22 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.matchers.Times;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
+import org.opentmf.client.bearer.exception.BearerTokenException;
 import org.opentmf.client.common.exception.OpenTmfClientResponseException;
 import org.opentmf.client.common.model.ClientProperties;
 import org.opentmf.client.common.model.ClientType;
@@ -619,6 +632,92 @@ class ClientMetersIT {
       create(context, "secured", type, stores);
       assertThat(context.getBean(HttpClientRegistry.class).evict("secured")).isTrue();
     });
+  }
+
+  // ---- a registry that fails
+
+  /** A registry with a filter that throws: no meter of the library can be registered. */
+  @Configuration(proxyBeanMethods = false)
+  static class RefusingRegistryConfig {
+
+    @Bean
+    MeterRegistry meterRegistry() {
+      var registry = new SimpleMeterRegistry();
+      registry.config().meterFilter(MeterFilter.deny(id -> {
+        if (id.getName().startsWith("opentmf.client.")) {
+          throw new IllegalStateException("refused: " + id.getName());
+        }
+        return false;
+      }));
+      return registry;
+    }
+  }
+
+  /** A registry whose counters and timers throw when they are used. */
+  @Configuration(proxyBeanMethods = false)
+  static class ThrowingMetersConfig {
+
+    @Bean
+    MeterRegistry meterRegistry() {
+      return new SimpleMeterRegistry() {
+        @Override
+        protected Counter newCounter(Meter.Id id) {
+          return new NoopCounter(id) {
+            @Override
+            public void increment(double amount) {
+              throw new IllegalStateException("broken: " + id.getName());
+            }
+          };
+        }
+
+        @Override
+        protected Timer newTimer(Meter.Id id, DistributionStatisticConfig config,
+            PauseDetector pauseDetector) {
+          var timer = mock(Timer.class);
+          when(timer.getId()).thenReturn(id);
+          doThrow(new IllegalStateException("broken: " + id.getName())).when(timer)
+              .record(anyLong(), any(TimeUnit.class));
+          return timer;
+        }
+      };
+    }
+  }
+
+  static Stream<Arguments> failingRegistries() {
+    return Stream.of("jdk", "apache", "netty").flatMap(type -> Stream.of(
+        Arguments.of(type, RefusingRegistryConfig.class),
+        Arguments.of(type, ThrowingMetersConfig.class)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("failingRegistries")
+  void aFailingRegistry_changesNeitherTheClientNorACall(String type, Class<?> registryConfig)
+      throws Exception {
+    var stores = TestCertificates.keyStore(Duration.ofDays(1));
+    mockServer.when(tokenCall(), Times.once()).error(error().withDropConnection(true));
+    mockServer.when(tokenCall(), Times.once()).respond(token());
+    mockServer.when(tokenCall()).respond(response().withStatusCode(503));
+    mockServer.when(orders(), Times.once()).respond(response().withStatusCode(503));
+    mockServer.when(orders(), Times.once()).respond(response().withStatusCode(200)
+        .withBody("ok"));
+    mockServer.when(orders()).respond(response().withStatusCode(401)
+        .withHeader("WWW-Authenticate", "Bearer error=\"invalid_token\""));
+
+    withoutRegistry.withUserConfiguration(registryConfig)
+        .withPropertyValues(bearerClient("backend", type))
+        .withPropertyValues("opentmf.http-clients.backend.bearer-auth.failure-memory=PT5M")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(fetchToken(context, "backend")).isEqualTo("minted");
+          assertThat(callWithRetry(context, "backend", 1)).isEqualTo("ok");
+          callWithToken(context, "backend", "minted");
+          for (int i = 0; i < 2; i++) {
+            assertThat(catchThrowable(() -> fetchToken(context, "backend")))
+                .isExactlyInstanceOf(BearerTokenException.class).hasMessageContaining("503");
+          }
+          create(context, "secured", type, stores);
+          assertThat(context.getBean(HttpClientRegistry.class).evict("secured")).isTrue();
+        });
   }
 
   // ---- helpers

@@ -145,17 +145,23 @@ public class ApacheRestClientFactory extends AbstractRestClientFactory {
   /**
    * Registers the pool's meters and returns the manager to build the client on: the pool itself
    * without a {@code MeterRegistry} or with {@code pool-wait-metrics-enabled: false}, else the
-   * pool with its leases timed.
+   * pool with its leases timed. When the registry refuses the meters, the client is built without
+   * them.
    */
   private HttpClientConnectionManager metered(String clientId,
       PoolingHttpClientConnectionManager connManager, ClientProperties properties) {
     if (poolMeters == null) {
       return connManager;
     }
-    poolMeters.register(clientId, connManager);
-    return properties.isPoolWaitMetricsEnabled()
-        ? poolMeters.timed(clientId, connManager)
-        : connManager;
+    try {
+      poolMeters.register(clientId, connManager);
+      return properties.isPoolWaitMetricsEnabled()
+          ? poolMeters.timed(clientId, connManager)
+          : connManager;
+    } catch (RuntimeException e) {
+      log.warn("Client '{}' is built without its pool meters", clientId, e);
+      return connManager;
+    }
   }
 
   /**

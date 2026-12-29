@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.within;
 
 import io.micrometer.core.instrument.MockClock;
+import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.simple.SimpleConfig;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.URI;
@@ -92,5 +93,32 @@ class ClientMetersTest {
     meters.deregister("other");
 
     assertThat(registry.getMeters()).hasSize(2);
+  }
+
+  @Test
+  void aStoreThatCannotBeDecoded_showsNoGauge_andFailsNothing() throws Exception {
+    var certificates = TestCertificates.keyStore(Duration.ofDays(3));
+    certificates.getKeyStore().setBase64Jks("*** not base64 ***");
+    var properties = new ClientProperties();
+    properties.setCertificates(certificates);
+
+    assertThatCode(() -> meters.certificateExpiry("backend", properties))
+        .doesNotThrowAnyException();
+
+    assertThat(registry.getMeters()).isEmpty();
+  }
+
+  /** One refused series costs that series only. */
+  @Test
+  void aSeriesTheRegistryRefuses_leavesTheOthersCounting() {
+    registry.gauge(ClientMeters.RETRIES,
+        Tags.of("client", "backend", "call", "api", "cause", "throttled"), 1);
+
+    var retries = meters.apiRetries("backend");
+    retries.onRetry(new OpenTmfClientResponseException(HttpStatus.TOO_MANY_REQUESTS));
+    retries.onRetry(new OpenTmfClientResponseException(HttpStatus.SERVICE_UNAVAILABLE));
+
+    assertThat(registry.get(ClientMeters.RETRIES).tag("cause", "unavailable").counter().count())
+        .isEqualTo(1.0);
   }
 }

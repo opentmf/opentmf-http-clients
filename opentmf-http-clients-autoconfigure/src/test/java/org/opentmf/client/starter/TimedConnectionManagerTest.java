@@ -2,6 +2,9 @@ package org.opentmf.client.starter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.when;
@@ -15,6 +18,7 @@ import java.lang.reflect.TypeVariable;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import org.apache.hc.client5.http.HttpRoute;
@@ -119,5 +123,24 @@ class TimedConnectionManagerTest {
     assertThat(failed.count()).isEqualTo(1);
 
     assertThat(lease.cancel()).isTrue();
+  }
+
+  @Test
+  void aTimerThatThrows_changesNoLease() throws Exception {
+    var broken = mock(Timer.class);
+    doThrow(new IllegalStateException("broken timer")).when(broken)
+        .record(anyLong(), any(TimeUnit.class));
+    var endpoint = mock(ConnectionEndpoint.class);
+    var gaveUp = new TimeoutException("no connection");
+    var timeout = Timeout.ofSeconds(1);
+    var request = mock(LeaseRequest.class);
+    when(request.get(timeout)).thenReturn(endpoint).thenThrow(gaveUp);
+    var wrapped = mock(PoolingHttpClientConnectionManager.class);
+    when(wrapped.lease("exchange-1", ROUTE, timeout, null)).thenReturn(request);
+    var lease = new TimedConnectionManager(wrapped, broken, broken)
+        .lease("exchange-1", ROUTE, timeout, null);
+
+    assertThat(lease.get(timeout)).isSameAs(endpoint);
+    assertThatThrownBy(() -> lease.get(timeout)).isSameAs(gaveUp);
   }
 }

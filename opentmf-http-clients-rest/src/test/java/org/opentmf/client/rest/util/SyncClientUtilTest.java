@@ -214,4 +214,22 @@ class SyncClientUtilTest {
 
     assertThat(events).containsExactly("attempt", "retry", "attempt", "retry", "attempt");
   }
+
+  @Test
+  void executeWithRetry_goesOn_whenTheRetryListenerThrows() {
+    var attempts = new AtomicInteger();
+    Supplier<String> busyOnce = () -> {
+      if (attempts.incrementAndGet() > 1) {
+        return "ok";
+      }
+      var busy = new OpenTmfClientResponseException(HttpStatus.SERVICE_UNAVAILABLE);
+      busy.attachRetryListener(failure -> {
+        throw new IllegalStateException("broken listener");
+      });
+      throw busy;
+    };
+
+    assertThat(SyncClientUtil.executeWithRetry(busyOnce, 1, Duration.ofMillis(1)))
+        .isEqualTo("ok");
+  }
 }

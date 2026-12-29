@@ -1328,6 +1328,9 @@ Micrometer's: in Prometheus, `opentmf.client.retries` is `opentmf_client_retries
 `opentmf.client.pool.wait` is `opentmf_client_pool_wait_seconds_count`, `_sum` and `_max`, and
 `opentmf.client.certificate.expiry` is `opentmf_client_certificate_expiry_seconds`.
 
+A meter never changes a call or a client. When the registry refuses a meter, or a meter or a
+`TokenFetchListener` throws, the library logs a `WARN` and goes on without it.
+
 **The causes.** `refused` is a 4xx other than 408 and 429, for example `401 invalid_client`: a
 credential or a URL is wrong, and waiting does not help. `throttled` is 429. `unavailable` is 408 or
 a 5xx. `transport` means that no answer came back: a refused, broken or timed-out connection.

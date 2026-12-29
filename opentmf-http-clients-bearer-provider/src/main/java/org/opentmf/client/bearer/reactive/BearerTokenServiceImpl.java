@@ -70,7 +70,7 @@ public class BearerTokenServiceImpl implements BearerTokenService {
     this.tokenClient = tokenClient;
     this.mints = new TokenMints(tokenCache, config.getFailureMemory(),
         config.getRefusalMemory(), maxRetryAfter, Ticker.systemTicker(), listener);
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
   }
 
   @Override

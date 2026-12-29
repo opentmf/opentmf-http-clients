@@ -67,7 +67,7 @@ public class SyncBearerTokenServiceImpl implements SyncBearerTokenService {
     this.syncTokenClient = syncTokenClient;
     this.mints = new TokenMints(tokenCache, config.getFailureMemory(),
         config.getRefusalMemory(), maxRetryAfter, Ticker.systemTicker(), listener);
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
   }
 
   @Override

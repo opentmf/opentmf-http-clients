@@ -65,7 +65,7 @@ public class BearerTokenClientImpl implements BearerTokenClient {
     this.properties = TokenCallProperties.of(properties);
     this.bearerConfig = bearerConfig;
     this.webClient = webClient;
-    this.listener = listener;
+    this.listener = TokenFetchListener.guarded(listener);
   }
 
   @Override

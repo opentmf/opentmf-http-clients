@@ -156,4 +156,22 @@ class WebClientUtilRetryAfterTest {
             .isSameAs(listener))
         .verify(Duration.ofSeconds(5));
   }
+
+  @Test
+  void theRetryGoesOn_whenTheRetryListenerThrows() {
+    var calls = new AtomicInteger();
+    Mono<String> busyOnce = Mono.defer(() -> {
+          if (calls.incrementAndGet() > 1) {
+            return Mono.just("ok");
+          }
+          var busy = unavailable(null);
+          busy.attachRetryListener(failure -> {
+            throw new IllegalStateException("broken listener");
+          });
+          return Mono.<String>error(busy);
+        })
+        .retryWhen(WebClientUtil.retry(1, Duration.ofMillis(1)));
+
+    StepVerifier.create(busyOnce).expectNext("ok").expectComplete().verify(Duration.ofSeconds(5));
+  }
 }

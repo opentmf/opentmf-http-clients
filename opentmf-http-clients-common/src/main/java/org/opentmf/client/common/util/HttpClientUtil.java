@@ -154,7 +154,7 @@ public class HttpClientUtil {
    * Tells the client whose call failed that the call is about to be attempted again. For a retry
    * loop of its own, a consumer calls it once per retry, right before the next attempt; the
    * library's retry utilities already do. Does nothing for a failure that did not come from a
-   * client of this library.
+   * client of this library. A listener that throws is logged and does not stop the retry.
    *
    * @since 3.1.0
    */
@@ -162,8 +162,16 @@ public class HttpClientUtil {
     if (failure instanceof OpenTmfClientResponseException e) {
       var listener = e.attachedRetryListener();
       if (listener != null) {
-        listener.onRetry(e);
+        tell(listener, e);
       }
+    }
+  }
+
+  private static void tell(RetryListener listener, OpenTmfClientResponseException failure) {
+    try {
+      listener.onRetry(failure);
+    } catch (RuntimeException e) {
+      log.warn("A retry listener failed; the call is retried all the same", e);
     }
   }
 }
