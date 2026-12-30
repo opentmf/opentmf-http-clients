@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 This project is the successor to [opentmf-web-clients](https://github.com/opentmf/opentmf-web-clients) (v1x).
 For migration guidance from the predecessor, see the [Migration from opentmf-web-clients](README.md#migration-from-v1x) section in the README.
 
-## [3.1.0] - 2026-12-29
+## [3.1.0] - 2026-12-30
 
 ### Added
 - New meters per configured client, on for every application with a `MeterRegistry` bean (README,
